@@ -13,7 +13,7 @@ Excalidraw Personal — macOS Apple Silicon 开发预览
 SHA256SUMS.txt 可检查 DMG 是否损坏，不代表 Apple 公证或来源认证。
 
 应用标识保持 io.github.fg155.excalidraw-personal。设置和恢复记录位于系统
-应用数据目录，画板保存在你选择的文件夹；替换应用不会主动清理这些数据。
+应用数据目录，画板保存在你选择的文件夹。新版首次启动会将每张画板的旧恢复快照整理为最近两个不同版本。
 更新前先关闭旧应用、备份画板并导出设置，不要删除应用数据目录。
 
 Windows 和 Mac 设置不会自动同步。可在 Windows 导出设置，再在 Mac 导入；

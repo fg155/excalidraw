@@ -78,12 +78,11 @@ jobs:
       - name: Generate platform icons from the existing project artwork
         run: yarn --cwd desktop icons
 
-      - name: Build Apple Silicon application and DMG
+      - name: Build Apple Silicon application
         working-directory: desktop
         # Invoke directly: nested Yarn scripts consume Cargo's argument separator.
         # Existing signingIdentity "-" provides ad-hoc signing, not notarization.
-        # Explicitly retain app: a DMG-only build cleans up the intermediate .app.
-        run: node ../node_modules/@tauri-apps/cli/tauri.js build --target aarch64-apple-darwin --features custom-protocol --bundles app,dmg --ci -- --locked
+        run: node ../node_modules/@tauri-apps/cli/tauri.js build --target aarch64-apple-darwin --features custom-protocol --bundles app --ci -- --locked
 
       - name: Verify native architecture and application signature
         run: |
@@ -91,7 +90,7 @@ jobs:
           shopt -s nullglob
           apps=(desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app)
           if [ "${#apps[@]}" -ne 1 ]; then
-            echo "Expected exactly one retained .app, found ${#apps[@]}. Build both app,dmg." >&2
+            echo "Expected exactly one .app, found ${#apps[@]}." >&2
             exit 1
           fi
           app="${apps[0]}"
@@ -106,6 +105,14 @@ jobs:
           # The input path must precede it, including when the path is quoted.
           /usr/bin/lipo "$binary" -verify_arch arm64
           /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
+          image_root=$(mktemp -d "$RUNNER_TEMP/excalidraw-dmg.XXXXXX")
+          /usr/bin/ditto "$app" "$image_root/$(basename "$app")"
+          ln -s /Applications "$image_root/Applications"
+          output="desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+          mkdir -p "$output"
+          dmg="$output/Excalidraw-Personal-arm64.dmg"
+          /usr/bin/hdiutil create -fs HFS+ -format UDZO -volname "Excalidraw Personal" -srcfolder "$image_root" "$dmg"
+          /usr/bin/hdiutil verify "$dmg"
 
       - name: Stage installer and licenses
         run: |

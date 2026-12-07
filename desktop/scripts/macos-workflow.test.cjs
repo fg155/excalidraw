@@ -11,7 +11,7 @@ const workflow = yaml.load(
 );
 const steps = workflow.jobs.macos.steps;
 const build = steps.find(
-  (step) => step.name === "Build Apple Silicon application and DMG",
+  (step) => step.name === "Build Apple Silicon application",
 );
 const verify = steps.find(
   (step) =>
@@ -33,9 +33,11 @@ test("runs native tests on Intel while building the Apple Silicon target", () =>
   assert.match(build.run, /--target aarch64-apple-darwin/);
 });
 
-test("retains the app for validation instead of requesting a DMG-only build", () => {
-  const bundles = build.run.match(/--bundles\s+(\S+)/)[1].split(",");
-  assert.deepEqual(new Set(bundles), new Set(["app", "dmg"]));
+test("packages the signed app into a verified disk image without Finder", () => {
+  assert.match(build.run, /--bundles app --ci/);
+  assert.match(verify.run, /ditto "\$app"/);
+  assert.match(verify.run, /hdiutil create .* -srcfolder "\$image_root" "\$dmg"/);
+  assert.match(verify.run, /hdiutil verify "\$dmg"/);
   assert.match(build.run, /--target aarch64-apple-darwin/);
   assert.match(build.run, /--features custom-protocol/);
   assert.match(build.run, /--ci -- --locked$/);

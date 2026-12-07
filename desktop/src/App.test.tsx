@@ -204,8 +204,6 @@ beforeEach(() => {
           return [...boards.keys()].map((name) => ({ name, modified: 0 }));
         case "read_board":
           return { name: args.name, ...boards.get(args.name) };
-        case "backup_board":
-          return;
         case "list_trash":
           return [...trash].map(([id, entry]) => ({ id, ...entry }));
         case "restore_trash": {
@@ -587,9 +585,6 @@ describe("desktop shell with real editor and mocked native IPC", () => {
       "existing",
     );
     expect(window.h.elements[0].type).toBe("ellipse");
-    expect(
-      native.invoke.mock.calls.some(([cmd]) => cmd === "backup_board"),
-    ).toBe(true);
     failSaves = false;
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>

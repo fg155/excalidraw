@@ -1,6 +1,10 @@
 import { ROUNDNESS, viewportCoordsToSceneCoords } from "@excalidraw/common";
 import { pointFrom } from "@excalidraw/math";
-import { ShapeCache, getFreedrawStrokeWidth } from "@excalidraw/element";
+import {
+  ShapeCache,
+  getFreedrawOutlinePoints,
+  getFreedrawStrokeWidth,
+} from "@excalidraw/element";
 
 import type { LocalPoint } from "@excalidraw/math";
 import type {
@@ -130,6 +134,49 @@ describe("straight ink pen input and rendered previews", () => {
       expect(path).toEqual(paths[0]);
     }
     expect(line.polygon).toBe(false);
+  });
+
+  it("previews the pressure outline directly and retains negative extrema and pressure samples", () => {
+    down(80, 80, false, 0.2);
+    move(60, 90, 0.35);
+    move(110, 45, 0.65);
+    const overlay = document.querySelector<HTMLCanvasElement>(
+      "canvas.excalidraw__canvas:not(.static):not(.interactive)",
+    )!;
+    const context = overlay.getContext("2d")!;
+    const curve = vi.spyOn(context, "quadraticCurveTo");
+    try {
+      move(95, 100, 0.8);
+      const stroke = h.state.newElement as ExcalidrawFreeDrawElement;
+      const outline = getFreedrawOutlinePoints(stroke);
+      // React may paint more than once for the same pointer event. Compare
+      // the last painted outline to the final state for this sample.
+      const lastOutline = curve.mock.calls.slice(-outline.length);
+      expect(lastOutline).toHaveLength(outline.length);
+      for (const [i, [x, y]] of outline.entries()) {
+        const next = outline[(i + 1) % outline.length];
+        expect(lastOutline[i]).toEqual([
+          x,
+          y,
+          (x + next[0]) / 2,
+          (y + next[1]) / 2,
+        ]);
+      }
+      expect([stroke.width, stroke.height]).toEqual([50, 55]);
+      expect(stroke.points).toEqual([
+        [0, 0],
+        [-20, 10],
+        [30, -35],
+        [15, 20],
+      ]);
+      expect(stroke.pressures).toEqual([0.2, 0.35, 0.65, 0.8]);
+      up(95, 100);
+      expect((h.elements[0] as ExcalidrawFreeDrawElement).pressures).toEqual([
+        0.2, 0.35, 0.65, 0.8, 0,
+      ]);
+    } finally {
+      curve.mockRestore();
+    }
   });
 
   it.each(["shift", "hold"])(

@@ -53,6 +53,7 @@ const _renderNewElementScene = ({
       // (for now we skip render only with elements while we're creating to be
       // safe)
       if (isInvisiblySmallElement(newElement)) {
+        context.restore();
         return;
       }
 
@@ -81,7 +82,7 @@ const _renderNewElementScene = ({
         allElementsMap,
         rc,
         context,
-        renderConfig,
+        { ...renderConfig, liveInk: true },
         appState,
       );
     } else {

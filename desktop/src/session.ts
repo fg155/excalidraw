@@ -22,7 +22,6 @@ export class DocumentSession {
     private repository: BoardRepository,
     private clock: Clock,
     private changed: () => void,
-    private backup: (name: string, content: string) => Promise<void>,
   ) {
     this.name = board.name;
     this.revision = board.revision;
@@ -111,8 +110,6 @@ export class DocumentSession {
           continue;
         }
         const snapshot = this.content;
-        // Independent recovery works even if the OneDrive directory disappears.
-        await this.backup(this.name, snapshot);
         const result: SavedBoard = await this.repository.save(
           this.name,
           snapshot,

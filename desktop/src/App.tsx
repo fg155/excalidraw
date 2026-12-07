@@ -237,8 +237,6 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
       repository,
       ownerWindow,
       () => redraw((value) => value + 1),
-      (boardName, content) =>
-        invoke("backup_board", { name: boardName, content }),
     );
     const next: OpenDocument = {
       key: ++sequence.current,

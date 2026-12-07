@@ -21,6 +21,7 @@ import {
   distance,
   getFontString,
   isRTL,
+  isTransparent,
   getVerticalOffset,
   invariant,
   applyDarkModeFilter,
@@ -73,7 +74,7 @@ import {
 import { getContainingFrame } from "./frame";
 import { getCornerRadius } from "./utils";
 
-import { ShapeCache } from "./shape";
+import { getFreedrawOutlinePoints, ShapeCache } from "./shape";
 import {
   getStickyNoteFooter,
   getStickyNotePathCommands,
@@ -1075,6 +1076,42 @@ const drawElement = (
       break;
     }
     case "freedraw": {
+      if (
+        renderConfig.liveInk &&
+        !element.angle &&
+        isTransparent(element.backgroundColor)
+      ) {
+        // The changing outline is used once. Trace the same quadratic curves
+        // as the SVG exporter directly, without encoding or caching a bitmap.
+        const outline = getFreedrawOutlinePoints(element);
+        if (outline.length) {
+          context.translate(
+            element.x + appState.scrollX + renderState.offset.x,
+            element.y + appState.scrollY + renderState.offset.y,
+          );
+          const [firstX, firstY] = outline[0];
+          context.beginPath();
+          context.moveTo(firstX, firstY);
+          for (let i = 0; i < outline.length; i++) {
+            const [x, y] = outline[i];
+            const next = outline[i + 1] ?? outline[0];
+            context.quadraticCurveTo(
+              x,
+              y,
+              (x + next[0]) / 2,
+              (y + next[1]) / 2,
+            );
+          }
+          context.lineTo(firstX, firstY);
+          context.closePath();
+          context.fillStyle = applyDarkModeFilter(
+            element.strokeColor,
+            renderConfig.theme === THEME.DARK,
+          );
+          context.fill();
+        }
+        break;
+      }
       if (renderConfig.isExporting) {
         const [x1, y1, x2, y2] = getElementAbsoluteCoords(element, elementsMap);
         const cx = (x1 + x2) / 2 + appState.scrollX;

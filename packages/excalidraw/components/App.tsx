@@ -125,6 +125,7 @@ import {
   newElementWith,
   newFrameElement,
   newFreeDrawElement,
+  getBoundsFromPoints,
   newEmbeddableElement,
   newMagicFrameElement,
   newStickyNoteElement,
@@ -10831,6 +10832,11 @@ class App extends React.Component<AppProps, AppState> {
   private onPointerMoveFromPointerDownHandler(
     pointerDownState: PointerDownState,
   ) {
+    let inkPoints: ExcalidrawFreeDrawElement["points"] | undefined;
+    let minX = 0;
+    let maxX = 0;
+    let minY = 0;
+    let maxY = 0;
     return withBatchedUpdatesThrottled((event: PointerEvent) => {
       if (
         this.penEraserStrokeId !== null &&
@@ -11568,14 +11574,25 @@ class App extends React.Component<AppProps, AppState> {
             lastPoint && lastPoint[0] === dx && lastPoint[1] === dy;
 
           if (!discardPoint) {
+            // A host can replace the active stroke during a gesture.
+            if (inkPoints !== points) {
+              [minX, minY, maxX, maxY] = getBoundsFromPoints(points);
+            }
+            minX = Math.min(minX, dx);
+            maxX = Math.max(maxX, dx);
+            minY = Math.min(minY, dy);
+            maxY = Math.max(maxY, dy);
+            inkPoints = points.concat([pointFrom<LocalPoint>(dx, dy)]);
             const pressures = newElement.simulatePressure
               ? newElement.pressures
-              : [...newElement.pressures, event.pressure];
+              : newElement.pressures.concat(event.pressure);
 
             this.scene.mutateElement(
               newElement,
               {
-                points: [...points, pointFrom<LocalPoint>(dx, dy)],
+                points: inkPoints,
+                width: maxX - minX,
+                height: maxY - minY,
                 pressures,
               },
               {

@@ -11,15 +11,13 @@ function setup() {
     conflict: false,
   });
   const repo = { save } as unknown as BoardRepository;
-  const backup = vi.fn().mockResolvedValue(undefined);
   const session = new DocumentSession(
     { name: "a.excalidraw", revision: "r1" },
     repo,
     window,
     vi.fn(),
-    backup,
   );
-  return { session, save, backup };
+  return { session, save };
 }
 
 describe("document save queue", () => {
@@ -144,15 +142,15 @@ describe("document save queue", () => {
     session.dispose();
   });
 
-  it("keeps failed content dirty, backs it up, and retries without advancing revision", async () => {
-    const { session, save, backup } = setup();
+  it("keeps failed content dirty and retries without advancing revision", async () => {
+    const { session, save } = setup();
     save.mockRejectedValueOnce(new Error("disk unavailable"));
     session.initialize("a");
     session.update("b");
     await expect(session.flush()).rejects.toThrow("disk unavailable");
     expect(session.state).toBe("error");
     expect(session.revision).toBe("r1");
-    expect(backup).toHaveBeenCalledWith("a.excalidraw", "b");
+    expect(save).toHaveBeenCalledWith("a.excalidraw", "b", "r1");
     await session.flush();
     expect(save).toHaveBeenLastCalledWith("a.excalidraw", "b", "r1");
     expect(session.state).toBe("saved");

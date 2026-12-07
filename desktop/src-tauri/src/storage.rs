@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: usize = 100 * 1024 * 1024;
+const RECOVERY_LIMIT: usize = 2;
 const TRASH_LIMIT: usize = 10;
 const TRASH_TTL_MS: u64 = 10 * 24 * 60 * 60 * 1000;
 
@@ -60,6 +61,62 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<()> {
 
 pub struct Storage { pub root: Option<PathBuf>, pub data: PathBuf }
 
+struct RecoveryFile {
+    path: PathBuf,
+    time: u64,
+    digest: Option<String>,
+}
+
+impl RecoveryFile {
+    fn content_hash(&self) -> Result<String> {
+        match &self.digest {
+            Some(value) => Ok(value.clone()),
+            None => {
+                let text = Storage::read_text(&self.path)?;
+                validate_board(&text)?;
+                Ok(hash(&text))
+            }
+        }
+    }
+}
+
+fn recovery_files(folder: &Path) -> Result<Vec<RecoveryFile>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        if !entry.file_type().map_err(io)?.is_file() { continue; }
+        let name = entry.file_name();
+        let Some((time, key)) = name.to_str().and_then(|n| n.strip_suffix(".excalidraw"))
+            .and_then(|stem| stem.split_once('-')) else { continue };
+        let Ok(time) = time.parse::<u64>() else { continue };
+        let digest = if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Some(key.to_owned())
+        } else if Uuid::parse_str(key).is_ok() {
+            None // Older versions named snapshots with a random UUID.
+        } else { continue };
+        files.push(RecoveryFile { path: entry.path(), time, digest });
+    }
+    files.sort_by(|a, b| a.time.cmp(&b.time).then(a.path.cmp(&b.path)));
+    Ok(files)
+}
+
+fn prune_recovery(files: Vec<RecoveryFile>) -> Result<()> {
+    let mut retained = Vec::with_capacity(RECOVERY_LIMIT);
+    let mut obsolete = Vec::new();
+    for file in files.into_iter().rev() {
+        if retained.len() < RECOVERY_LIMIT {
+            let digest = file.content_hash()?;
+            if !retained.contains(&digest) {
+                retained.push(digest);
+                continue;
+            }
+        }
+        obsolete.push(file.path);
+    }
+    for path in obsolete { fs::remove_file(path).map_err(io)?; }
+    Ok(())
+}
+
 impl Storage {
     pub fn new(data: PathBuf) -> Result<Self> {
         fs::create_dir_all(data.join("recovery")).map_err(io)?;
@@ -70,6 +127,9 @@ impl Storage {
             Some(PathBuf::from(raw))
         } else { None };
         let storage = Self { root, data };
+        if let Err(error) = storage.compact_recovery() {
+            eprintln!("Could not finish recovery snapshot cleanup: {error}");
+        }
         storage.clean_trash_at(now())?;
         Ok(storage)
     }
@@ -127,33 +187,84 @@ impl Storage {
         Ok(LoadedBoard {name: name.into(), revision:hash(&content), content})
     }
 
-    /// Keep the latest 20 distinct states per directory+board outside the sync folder.
-    pub fn backup(&self, name: &str, content: &str) -> Result<()> {
-        valid_name(name)?;
-        validate_board(content)?;
-        let key = hash(&format!("{:?}/{}", self.root, name));
-        let folder = self.data.join("recovery").join(&key);
-        fs::create_dir_all(&folder).map_err(io)?;
-        let mut entries: Vec<_> = fs::read_dir(&folder).map_err(io)?.filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "excalidraw")).collect();
-        entries.sort_by_key(|e| e.file_name());
-        if let Some(last) = entries.last() {
-            if fs::read_to_string(last.path()).ok().as_deref() == Some(content) { return Ok(()); }
+    fn recovery_root(&self) -> Result<PathBuf> {
+        let data = self.data.canonicalize().map_err(io)?;
+        let root = data.join("recovery").canonicalize().map_err(io)?;
+        if root.parent() != Some(data.as_path()) { return Err("无效的恢复目录".into()); }
+        Ok(root)
+    }
+
+    fn compact_recovery(&self) -> Result<()> {
+        let root = self.recovery_root()?;
+        for entry in fs::read_dir(&root).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            let key = entry.file_name();
+            let key = key.to_string_lossy();
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) ||
+                !entry.file_type().map_err(io)?.is_dir() ||
+                entry.path().canonicalize().map_err(io)?.parent() != Some(root.as_path()) { continue; }
+            let entries = recovery_files(&entry.path())?;
+            if entries.len() > RECOVERY_LIMIT || entries.iter().any(|f| f.digest.is_none()) {
+                if let Err(error) = prune_recovery(entries) {
+                    eprintln!("Keeping recovery files for {key}: {error}");
+                }
+            }
         }
-        // Multiple snapshots in one millisecond must still sort chronologically.
-        let previous_time = entries.last().and_then(|e| e.file_name().to_str().and_then(|s|s.split('-').next()?.parse::<u64>().ok())).unwrap_or(0);
-        let timestamp = now().max(previous_time.saturating_add(1));
-        atomic_write(&folder.join(format!("{}-{}.excalidraw", timestamp, Uuid::new_v4())), content)?;
-        atomic_write(&folder.join("name.json"), &serde_json::to_string(name).map_err(io)?)?;
-        let remove_count = entries.len().saturating_sub(19);
-        for entry in entries.into_iter().take(remove_count) { fs::remove_file(entry.path()).map_err(io)?; }
         Ok(())
+    }
+
+    // Callers have already validated the document and name. Keep recovery on
+    // the local volume, including when the board directory cannot be reached.
+    fn backup(&self, name: &str, content: &str, digest: &str, previous: Option<(&str, &str)>) -> Result<()> {
+        let key = hash(&format!("{:?}/{}", self.root, name));
+        let root = self.recovery_root()?;
+        let folder = root.join(&key);
+        fs::create_dir_all(&folder).map_err(io)?;
+        if folder.canonicalize().map_err(io)?.parent() != Some(root.as_path()) { return Err("无效的恢复目录".into()); }
+        let mut entries = recovery_files(&folder)?;
+        let name_path = folder.join("name.json");
+        if !name_path.exists() {
+            atomic_write(&name_path, &serde_json::to_string(name).map_err(io)?)?;
+        }
+        let latest = entries.last().map(RecoveryFile::content_hash).transpose()?;
+        // The previous on-disk version may predate this app or have been
+        // edited elsewhere. Usually it is already the latest recovery file.
+        let previous = previous.filter(|(text, key)| *key != digest &&
+            latest.as_deref() != Some(*key) && validate_board(text).is_ok());
+        if latest.as_deref() == Some(digest) {
+            let already_backed_up = match previous {
+                None => true,
+                Some((_, key)) => entries.iter().rev().nth(1)
+                    .map(RecoveryFile::content_hash).transpose()?.as_deref() == Some(key),
+            };
+            if already_backed_up {
+                return if entries.len() > RECOVERY_LIMIT { prune_recovery(entries) } else { Ok(()) };
+            }
+        }
+        for (text, key) in previous.into_iter().chain(std::iter::once((content, digest))) {
+            let timestamp = now().max(entries.last().map_or(0, |f| f.time.saturating_add(1)));
+            let path = folder.join(format!("{timestamp}-{key}.excalidraw"));
+            atomic_write(&path, text)?;
+            entries.push(RecoveryFile { path, time: timestamp, digest: Some(key.into()) });
+        }
+        prune_recovery(entries)
     }
 
     pub fn save(&self, name: &str, content: &str, expected: Option<&str>) -> Result<SavedBoard> {
         validate_board(content)?;
-        self.backup(name, content)?;
-        let path = self.path(name)?;
-        let existing = if path.exists() { Some(Self::read_text(&path)?) } else { None };
+        valid_name(name)?;
+        let digest = hash(content);
+        let destination = self.path(name).and_then(|path| {
+            let existing = if path.try_exists().map_err(io)? { Some(Self::read_text(&path)?) } else { None };
+            Ok((path, existing))
+        });
+        let (path, existing) = match destination {
+            Ok(target) => target,
+            Err(error) => {
+                self.backup(name, content, &digest, None)?;
+                return Err(error);
+            }
+        };
         let revision = existing.as_deref().map(hash);
         let conflict = revision.as_deref() != expected;
         let (target, actual_name) = if conflict {
@@ -162,14 +273,10 @@ impl Storage {
             let copy = format!("{}-conflict-{}-{}-{}.excalidraw", short_name, machine, now(), &Uuid::new_v4().to_string()[..8]);
             (self.path(&copy)?, copy)
         } else { (path, name.into()) };
-        if let Some(old) = existing {
-            // A corrupt external file is still preserved at its original path.
-            // It must not prevent a valid conflict copy from being saved.
-            if validate_board(&old).is_ok() { self.backup(name, &old)?; }
-        }
-        self.backup(name, content)?;
+        let previous = existing.as_deref().zip(revision.as_deref()).filter(|_| !conflict);
+        self.backup(&actual_name, content, &digest, previous)?;
         atomic_write(&target, content)?;
-        Ok(SavedBoard { name: actual_name, revision: hash(content), conflict })
+        Ok(SavedBoard { name: actual_name, revision: digest, conflict })
     }
 
     pub fn rename(&self, name: &str, new_name: &str, expected: &str) -> Result<()> {
@@ -178,7 +285,7 @@ impl Storage {
         if current.revision != expected { return Err("文件已被外部修改，请重新打开后重命名".into()); }
         let target = self.path(new_name)?;
         if target.exists() { return Err("目标文件已存在".into()); }
-        self.backup(name, &current.content)?;
+        self.backup(name, &current.content, &current.revision, None)?;
         // hard_link is atomic and fails if target already exists, unlike rename on Unix.
         let source = self.path(name)?;
         fs::hard_link(&source, &target).map_err(io)?;
@@ -327,12 +434,12 @@ mod tests {
         let (_temp, s) = setup();
         for index in 0..30 {
             let content=format!(r#"{{"type":"excalidraw","elements":[],"sequence":{index}}}"#);
-            s.backup("a.excalidraw", &content).unwrap();
+            s.backup("a.excalidraw", &content, &hash(&content), None).unwrap();
         }
         let folder=fs::read_dir(s.data.join("recovery")).unwrap().next().unwrap().unwrap().path();
         let mut files:Vec<_>=fs::read_dir(folder).unwrap().map(|e|e.unwrap().path()).filter(|p|p.extension().is_some_and(|x|x=="excalidraw")).collect();
         files.sort();
-        assert_eq!(files.len(),20);
+        assert_eq!(files.len(),RECOVERY_LIMIT);
         let latest:Value=serde_json::from_str(&fs::read_to_string(files.last().unwrap()).unwrap()).unwrap();
         assert_eq!(latest["sequence"],29);
     }
@@ -344,6 +451,46 @@ mod tests {
         assert!(copy.conflict);
         assert_eq!(s.read(&copy.name).unwrap().content,B);
         assert_eq!(fs::read_to_string(s.root.as_ref().unwrap().join("a.excalidraw")).unwrap(),"external invalid JSON");
+    }
+
+    #[test] fn compacts_legacy_duplicates_and_keeps_the_latest_two_distinct_versions() {
+        let (_temp, s) = setup();
+        let dir = s.data.join("recovery").join(hash(&format!("{:?}/a.excalidraw", s.root)));
+        fs::create_dir(&dir).unwrap();
+        for (i, text) in [B,A,B,B].iter().enumerate() {
+            fs::write(dir.join(format!("{}-{}.excalidraw", i+1, Uuid::new_v4())), text).unwrap();
+        }
+        fs::write(dir.join("unrelated.excalidraw"), "other").unwrap();
+        let s = Storage::new(s.data.clone()).unwrap();
+        let versions = || recovery_files(&dir).unwrap().iter()
+            .map(|entry| fs::read_to_string(&entry.path).unwrap()).collect::<Vec<_>>();
+        assert_eq!(versions(), [A,B]);
+        assert!(dir.join("unrelated.excalidraw").exists());
+        s.backup("a.excalidraw", A, &hash(A), None).unwrap();
+        assert_eq!(versions(), [B,A]);
+        let files = recovery_files(&dir).unwrap();
+        s.backup("a.excalidraw", A, &hash(A), None).unwrap();
+        assert_eq!(recovery_files(&dir).unwrap()[1].path, files[1].path);
+    }
+
+    #[test] fn first_save_of_existing_board_keeps_the_previous_content() {
+        let (_temp, s) = setup();
+        let name = "imported.excalidraw";
+        fs::write(s.path(name).unwrap(), A).unwrap();
+        s.save(name, B, Some(&hash(A))).unwrap();
+        let dir = s.data.join("recovery").join(hash(&format!("{:?}/{name}", s.root)));
+        let files = recovery_files(&dir).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(fs::read_to_string(&files[0].path).unwrap(), A);
+        assert_eq!(fs::read_to_string(&files[1].path).unwrap(), B);
+        // External edits can be reverted to exactly the latest backup.
+        let external = r#"{"type":"excalidraw","elements":[],"custom":true}"#;
+        fs::write(s.path(name).unwrap(), external).unwrap();
+        s.save(name, B, Some(&hash(external))).unwrap();
+        let files = recovery_files(&dir).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(fs::read_to_string(&files[0].path).unwrap(), external);
+        assert_eq!(fs::read_to_string(&files[1].path).unwrap(), B);
     }
 
     fn seed_trash(s: &Storage, name: &str, deleted_at: u64) -> String {

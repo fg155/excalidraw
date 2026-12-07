@@ -187,7 +187,15 @@ export class StraightInk {
       gesture.timer = null;
     }
     gesture.anchor = point;
-    if (isNearlyStraight([...element.points, point], zoom)) {
+    // Test the whole path only when the pen has actually paused.
+    if (
+      Math.hypot(
+        point[0] - element.points[0][0],
+        point[1] - element.points[0][1],
+      ) *
+        zoom >=
+      24
+    ) {
       gesture.timer = this.app.ownerWindow.setTimeout(() => {
         const current = this.app.state.newElement;
         if (

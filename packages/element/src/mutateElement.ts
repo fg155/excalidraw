@@ -73,7 +73,10 @@ export const mutateElement = <TElement extends Mutable<ExcalidrawElement>>(
         options,
       ),
     };
-  } else if (typeof points !== "undefined") {
+  } else if (
+    typeof points !== "undefined" &&
+    (updates.width === undefined || updates.height === undefined)
+  ) {
     updates = { ...getSizeFromPoints(points), ...updates };
   }
 

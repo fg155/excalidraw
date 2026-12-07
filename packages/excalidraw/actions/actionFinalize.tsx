@@ -390,7 +390,12 @@ export const actionFinalize = register<FormData>({
       : selectedLinearElement;
 
     return {
-      elements: newElements,
+      // The final pen sample already updated the stroke in the scene. Only
+      // replace the scene if finalizing actually changed its element list.
+      elements:
+        appState.newElement?.type === "freedraw" && newElements === elements
+          ? undefined
+          : newElements,
       appState: {
         ...appState,
         cursorButton: "up",

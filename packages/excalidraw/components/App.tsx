@@ -9393,6 +9393,37 @@ class App extends React.Component<AppProps, AppState> {
     }
   };
 
+  private capturePointerDownElements() {
+    const elements = this.scene.getNonDeletedElements();
+    const copyElements = (source: typeof elements) => {
+      const copies: PointerDownState["originalElements"] = new Map();
+      for (const element of source) {
+        copies.set(element.id, deepCopyElement(element));
+      }
+      return copies;
+    };
+    if (this.state.activeTool.type !== "freedraw") {
+      const copies = copyElements(elements);
+      return () => copies;
+    }
+
+    // Writing only needs the new stroke. Keep the pointer-down API available
+    // to subscribers without cloning all historical points on each pen-down.
+    const committed = this.store.snapshot.elements;
+    const originals = elements.map((element) => {
+      const saved = committed.get(element.id);
+      return saved &&
+        isNonDeletedElement(saved) &&
+        saved !== element &&
+        saved.version === element.version &&
+        saved.versionNonce === element.versionNonce
+        ? saved
+        : deepCopyElement(element);
+    });
+    let copies: PointerDownState["originalElements"] | undefined;
+    return () => (copies ??= copyElements(originals));
+  }
+
   private initialPointerDownState(
     event: React.PointerEvent<HTMLElement>,
   ): PointerDownState {
@@ -9400,6 +9431,7 @@ class App extends React.Component<AppProps, AppState> {
     const selectedElements = this.scene.getSelectedElements(this.state);
     const [minX, minY, maxX, maxY] = getCommonBounds(selectedElements);
     const isElbowArrowOnly = selectedElements.findIndex(isElbowArrow) === 0;
+    const originalElements = this.capturePointerDownElements();
 
     return {
       origin,
@@ -9420,12 +9452,9 @@ class App extends React.Component<AppProps, AppState> {
       ),
       // we need to duplicate because we'll be updating this state
       lastCoords: { ...origin },
-      originalElements: this.scene
-        .getNonDeletedElements()
-        .reduce((acc, element) => {
-          acc.set(element.id, deepCopyElement(element));
-          return acc;
-        }, new Map() as PointerDownState["originalElements"]),
+      get originalElements() {
+        return originalElements();
+      },
       resize: {
         handleType: false,
         isResizing: false,

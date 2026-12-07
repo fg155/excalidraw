@@ -2,6 +2,7 @@ import { Excalidraw } from "../index";
 
 import { act, fireEvent, render } from "./test-utils";
 import { Keyboard, Pointer, UI } from "./helpers/ui";
+import type { PointerDownState } from "../types";
 
 const { h } = window;
 const mouse = new Pointer("mouse");
@@ -40,6 +41,51 @@ describe("straight ink pointer gestures", () => {
     mouse.downAt(20, 30);
     Keyboard.withModifierKeys({ shift: true }, () => mouse.upAt(100, 70));
     expect(h.elements[0].type).toBe("freedraw");
+  });
+
+  it("keeps a private pointer-down snapshot for observers who read it later", () => {
+    mouse.downAt(20, 30);
+    mouse.upAt(80, 40);
+    const first = h.elements[0];
+    const originalX = first.x;
+    let state!: PointerDownState;
+    const unsubscribe = h.app.onPointerDownEmitter.on((_, downState) => {
+      state = downState;
+    });
+    mouse.downAt(30, 60);
+    unsubscribe();
+    act(() => h.app.scene.mutateElement(first, { x: originalX + 100 }));
+    mouse.upAt(110, 80);
+
+    const snapshot = state.originalElements;
+    expect(state.originalElements).toBe(snapshot);
+    expect([...snapshot.keys()]).toEqual([first.id]);
+    const saved = snapshot.get(first.id)!;
+    expect(saved.x).toBe(originalX);
+    expect(saved).not.toBe(h.store.snapshot.elements.get(first.id));
+    if (saved.type !== "freedraw" || first.type !== "freedraw") {
+      throw new Error("Expected freehand strokes");
+    }
+    expect(saved.points).not.toBe(first.points);
+    expect(saved.points).toEqual(first.points);
+  });
+
+  it("finishes ordinary handwriting without rebuilding the scene list", () => {
+    mouse.downAt(20, 30);
+    mouse.moveTo(80, 55);
+    const list = h.app.scene.getNonDeletedElements();
+    mouse.upAt(120, 60);
+    expect(h.app.scene.getNonDeletedElements()).toBe(list);
+    const stroke = list[0];
+    expect(stroke.type === "freedraw" && stroke.points.at(-1)).toEqual([
+      100, 30,
+    ]);
+    Keyboard.undo();
+    expect(h.app.scene.getNonDeletedElements()).toHaveLength(0);
+    Keyboard.redo();
+    expect(h.app.scene.getNonDeletedElements()[0]).toEqual(
+      expect.objectContaining({ id: stroke.id, type: "freedraw" }),
+    );
   });
 
   it("converts after holding and moves only the endpoint", async () => {

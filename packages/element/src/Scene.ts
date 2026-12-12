@@ -1,5 +1,3 @@
-import throttle from "lodash.throttle";
-
 import {
   randomInteger,
   arrayToMap,
@@ -64,19 +62,24 @@ const getNonDeletedElements = <T extends ExcalidrawElement>(
   return { elementsMap, elements };
 };
 
-const validateIndicesThrottled = throttle(
-  (elements: readonly ExcalidrawElement[]) => {
-    if (isDevEnv() || isTestEnv() || window?.DEBUG_FRACTIONAL_INDICES) {
-      validateFractionalIndices(elements, {
-        // throw only in dev & test, to remain functional on `DEBUG_FRACTIONAL_INDICES`
-        shouldThrow: isDevEnv() || isTestEnv(),
-        includeBoundTextValidation: true,
-      });
-    }
-  },
-  1000 * 60,
-  { leading: true, trailing: false },
-);
+// A trailing timer would retain the latest scene and its bitmap cache after
+// unmount. Only the last leading invocation time is needed here.
+let lastValidation = -Infinity;
+const validateIndicesThrottled = (elements: readonly ExcalidrawElement[]) => {
+  const shouldThrow = isDevEnv() || isTestEnv();
+  if (!shouldThrow && !window?.DEBUG_FRACTIONAL_INDICES) {
+    return;
+  }
+  const now = Date.now();
+  if (now >= lastValidation && now - lastValidation < 60_000) {
+    return;
+  }
+  lastValidation = now;
+  validateFractionalIndices(elements, {
+    shouldThrow,
+    includeBoundTextValidation: true,
+  });
+};
 
 const hashSelectionOpts = (
   opts: Parameters<InstanceType<typeof Scene>["getSelectedElements"]>[0],

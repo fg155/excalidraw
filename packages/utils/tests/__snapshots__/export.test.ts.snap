@@ -27,6 +27,7 @@ exports[`exportToSvg > with default arguments 1`] = `
   "currentHoveredFontFamily": null,
   "currentItemArrowType": "round",
   "currentItemBackgroundColor": "transparent",
+  "currentItemCustomStrokeWidth": null,
   "currentItemEndArrowhead": "arrow",
   "currentItemFillStyle": "solid",
   "currentItemFontFamily": 5,
@@ -42,6 +43,7 @@ exports[`exportToSvg > with default arguments 1`] = `
   "currentItemStrokeVariability": "constant",
   "currentItemStrokeWidthKey": "medium",
   "currentItemTextAlign": "left",
+  "currentItemTextMode": "plain",
   "cursorButton": "up",
   "defaultSidebarDockedPreference": false,
   "editingFrame": null,
@@ -88,6 +90,7 @@ exports[`exportToSvg > with default arguments 1`] = `
     "x": 0,
     "y": 0,
   },
+  "paperGrid": "none",
   "penDetected": false,
   "penMode": false,
   "preferredSelectionTool": {

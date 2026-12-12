@@ -4,6 +4,7 @@ import { resolveElementRenderState } from "@excalidraw/element";
 import type { ExcalidrawTextElement, FileId } from "@excalidraw/element/types";
 
 import { Excalidraw, CaptureUpdateAction } from "../index";
+import * as StaticScene from "../renderer/staticScene";
 
 import { API } from "./helpers/api";
 import { Keyboard, UI } from "./helpers/ui";
@@ -236,6 +237,68 @@ describe("image-safe eraser", () => {
   beforeEach(async () => {
     await render(<Excalidraw handleKeyboardGlobally />);
     API.setAppState({ width: 800, height: 600 });
+  });
+
+  it("preserves the static canvas between hits, including Alt restore", () => {
+    const line = API.createElement({
+      type: "line",
+      x: 20,
+      y: 100,
+      width: 180,
+      height: 0,
+      points: [pointFrom(0, 0), pointFrom(180, 0)],
+    });
+    API.setElements([line]);
+    UI.clickTool("eraser");
+    down(80, 20);
+    const rendering = vi.spyOn(StaticScene, "renderStaticScene");
+    const observer = vi.fn();
+    const unsubscribe = h.app.api.onChange(observer);
+    try {
+      move(80, 40);
+      move(80, 60);
+      expect(h.app.eraserTrail.hasLastPoint(80, 60)).toBe(true);
+      expect(observer).toHaveBeenCalled();
+      expect(rendering).not.toHaveBeenCalled();
+      move(80, 130);
+      expect(pendingErasure().has(line.id)).toBe(true);
+      expect(rendering).toHaveBeenCalled();
+      rendering.mockClear();
+      move(80, 160);
+      expect(rendering).not.toHaveBeenCalled();
+      move(80, 65, { altKey: true });
+      expect(pendingErasure().size).toBe(0);
+      expect(rendering).toHaveBeenCalled();
+      up(80, 65);
+      expect(h.elements[0].isDeleted).toBe(false);
+    } finally {
+      unsubscribe();
+      rendering.mockRestore();
+    }
+  });
+
+  it("rechecks locks changed in place during an eraser drag", () => {
+    const line = API.createElement({
+      type: "line",
+      x: 20,
+      y: 100,
+      width: 180,
+      height: 0,
+      points: [pointFrom(0, 0), pointFrom(180, 0)],
+    });
+    API.setElements([line]);
+    UI.clickTool("eraser");
+    down(80, 20);
+    move(80, 60);
+    const silent = { informMutation: false, isDragging: false };
+    API.updateElement(line, { locked: true }, silent);
+    move(80, 130);
+    expect(pendingErasure().size).toBe(0);
+    API.updateElement(line, { locked: false }, silent);
+    move(80, 60);
+    expect(pendingErasure().has(line.id)).toBe(true);
+    up(80, 60);
+    expect(h.elements[0].isDeleted).toBe(true);
   });
 
   it.each(["tap", "drag", "hardware"])(

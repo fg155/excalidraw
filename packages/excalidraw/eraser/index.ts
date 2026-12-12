@@ -40,9 +40,16 @@ import type App from "../components/App";
 export const isEraserProtectedElement = (element: ExcalidrawElement | null) =>
   isImageElement(element) || isTextElement(element);
 
+const isErasable = (element: ExcalidrawElement) =>
+  !element.locked && !isEraserProtectedElement(element);
+
 export class EraserTrail extends AnimatedTrail {
   private elementsToErase: Set<ExcalidrawElement["id"]> = new Set();
   private groupsToErase: Set<ExcalidrawElement["id"]> = new Set();
+  private candidates: {
+    elements: App["visibleElements"];
+    map: ElementsMap;
+  } | null = null;
 
   constructor(app: App) {
     super(app, {
@@ -76,36 +83,46 @@ export class EraserTrail extends AnimatedTrail {
     this.elementsToErase.clear();
   }
 
-  addPointToPath(x: number, y: number, restore = false) {
+  addPointToPath(x: number, y: number, restore = false): ReadonlySet<string> {
     super.addPointToPath(x, y);
-
-    const elementsToEraser = this.updateElementsToBeErased(restore);
-
-    return elementsToEraser;
+    this.updateElementsToBeErased(restore);
+    return this.elementsToErase;
   }
 
-  private updateElementsToBeErased(restoreToErase?: boolean) {
-    const eraserPath: GlobalPoint[] =
-      super
-        .getCurrentTrail()
-        ?.originalPoints?.map((p) => pointFrom<GlobalPoint>(p[0], p[1])) || [];
-
-    if (eraserPath.length < 2) {
-      return [];
+  private getCandidates() {
+    const visible = this.app.visibleElements;
+    const cached = this.candidates;
+    if (cached) {
+      // The host can lock/unlock elements in place. Validate the filtered
+      // sequence, including its order, before reusing the lookup table.
+      let index = 0;
+      const unchanged = visible.every(
+        (element) =>
+          !isErasable(element) || cached.elements[index++] === element,
+      );
+      if (unchanged && index === cached.elements.length) {
+        return cached;
+      }
     }
+    const elements = visible.filter(isErasable);
+    this.candidates = { elements, map: arrayToMap(elements) };
+    return this.candidates;
+  }
 
-    // for efficiency and avoid unnecessary calculations,
-    // take only POINTS_ON_TRAIL points to form some number of segments
+  private updateElementsToBeErased(restoreToErase: boolean) {
+    const points = super.getCurrentTrail()?.originalPoints;
+    if (!points || points.length < 2) {
+      return;
+    }
+    const head = points[points.length - 1];
+    const previous = points[points.length - 2];
     const pathSegment = lineSegment<GlobalPoint>(
-      eraserPath[eraserPath.length - 1],
-      eraserPath[eraserPath.length - 2],
+      pointFrom<GlobalPoint>(head[0], head[1]),
+      pointFrom<GlobalPoint>(previous[0], previous[1]),
     );
 
-    const candidateElements = this.app.visibleElements.filter(
-      (el) => !el.locked && !isEraserProtectedElement(el),
-    );
-
-    const candidateElementsMap = arrayToMap(candidateElements);
+    const { elements: candidateElements, map: candidateElementsMap } =
+      this.getCandidates();
 
     for (const element of candidateElements) {
       // restore only if already added to the to-be-erased set
@@ -118,9 +135,12 @@ export class EraserTrail extends AnimatedTrail {
         );
 
         if (intersects) {
-          const shallowestGroupId = element.groupIds.at(-1)!;
+          const shallowestGroupId = element.groupIds.at(-1);
 
-          if (this.groupsToErase.has(shallowestGroupId)) {
+          if (
+            shallowestGroupId !== undefined &&
+            this.groupsToErase.has(shallowestGroupId)
+          ) {
             const elementsInGroup = getElementsInGroup(
               this.app.scene.getNonDeletedElementsMap(),
               shallowestGroupId,
@@ -142,9 +162,12 @@ export class EraserTrail extends AnimatedTrail {
         );
 
         if (intersects) {
-          const shallowestGroupId = element.groupIds.at(-1)!;
+          const shallowestGroupId = element.groupIds.at(-1);
 
-          if (!this.groupsToErase.has(shallowestGroupId)) {
+          if (
+            shallowestGroupId !== undefined &&
+            !this.groupsToErase.has(shallowestGroupId)
+          ) {
             const elementsInGroup = getElementsInGroup(
               this.app.scene.getNonDeletedElementsMap(),
               shallowestGroupId,
@@ -162,8 +185,6 @@ export class EraserTrail extends AnimatedTrail {
         }
       }
     }
-
-    return Array.from(this.elementsToErase);
   }
 
   endPath(): void {
@@ -171,6 +192,7 @@ export class EraserTrail extends AnimatedTrail {
     super.clearTrails();
     this.elementsToErase.clear();
     this.groupsToErase.clear();
+    this.candidates = null;
   }
 }
 

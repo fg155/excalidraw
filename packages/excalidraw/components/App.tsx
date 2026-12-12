@@ -8525,7 +8525,12 @@ class App extends React.Component<AppProps, AppState> {
       event.altKey,
     );
 
-    this.elementsPendingErasure = new Set(elementsToErase);
+    // A segment only erases or only restores. A change in membership therefore
+    // always changes the size. Keep the static canvas's snapshot stable on a
+    // miss while continuing to notify onChange and animate the eraser trail.
+    if (this.elementsPendingErasure.size !== elementsToErase.size) {
+      this.elementsPendingErasure = new Set(elementsToErase);
+    }
     this.triggerRender();
   };
 
@@ -9403,13 +9408,16 @@ class App extends React.Component<AppProps, AppState> {
       }
       return copies;
     };
-    if (this.state.activeTool.type !== "freedraw") {
+    if (
+      this.state.activeTool.type !== "freedraw" &&
+      this.state.activeTool.type !== "eraser"
+    ) {
       const copies = copyElements(elements);
       return () => copies;
     }
 
-    // Writing only needs the new stroke. Keep the pointer-down API available
-    // to subscribers without cloning all historical points on each pen-down.
+    // Ink and eraser gestures don't need the full originalElements map.
+    // Keep a private snapshot available to subscribers who read it later.
     const committed = this.store.snapshot.elements;
     const originals = elements.map((element) => {
       const saved = committed.get(element.id);

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { Excalidraw, loadFromBlob } from "@excalidraw/excalidraw";
+import { Excalidraw } from "@excalidraw/excalidraw";
+import { parseSceneJSON } from "@excalidraw/excalidraw/data/blob";
 
 import type { ImportedDataState } from "@excalidraw/excalidraw/data/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
@@ -12,6 +13,7 @@ import { DocumentSession } from "./session";
 import { BoardChanges, serializeBoard } from "./boardSnapshot";
 import { defaults, drawingPreferences, parseSettings } from "./settings";
 import { BoardHome, boardLabel as label } from "./BoardHome";
+import { ThumbnailCache } from "./thumbnailCache";
 import { BackgroundPanel } from "./BackgroundPanel";
 import { TabletInputProbe } from "./TabletInputProbe";
 import { useNativeTablet } from "./nativeTablet";
@@ -66,6 +68,7 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
   const ownerWindow = ownerDocument.defaultView!;
   const [context, setContext] = useState<Context | null>(null);
   const [files, setFiles] = useState<BoardFile[]>([]);
+  const [thumbnails, setThumbnails] = useState(() => new ThumbnailCache());
   const [document, setDocument] = useState<OpenDocument | null>(null);
   const active = useRef<OpenDocument | null>(null);
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
@@ -87,7 +90,11 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
   const settingsFlight = useRef<Promise<void> | null>(null);
   const settingsTimer = useRef<number | undefined>(undefined);
 
-  const refresh = async () => setFiles(await repository.list());
+  const refresh = async () => {
+    const next = await repository.list();
+    thumbnails.retain(next);
+    setFiles(next);
+  };
   const refreshTrash = async () =>
     setTrash(await invoke<TrashEntry[]>("list_trash"));
   const report = (reason: unknown) => setError(String(reason));
@@ -225,18 +232,11 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
 
   const open = async (board: LoadedBoard) => {
     // Decode first so a bad file cannot close the currently open document.
-    const data = await loadFromBlob(
-      new Blob([board.content], { type: "application/json" }),
-      null,
-      null,
-    );
+    const data = parseSceneJSON(board.content);
     await flush();
     active.current?.session.dispose();
-    const session = new DocumentSession(
-      board,
-      repository,
-      ownerWindow,
-      () => redraw((value) => value + 1),
+    const session = new DocumentSession(board, repository, ownerWindow, () =>
+      redraw((value) => value + 1),
     );
     const next: OpenDocument = {
       key: ++sequence.current,
@@ -285,6 +285,7 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
     active.current = null;
     api.current = null;
     setDocument(null);
+    setThumbnails(new ThumbnailCache());
     setContext((previous) =>
       previous ? { ...previous, directory } : previous,
     );
@@ -400,6 +401,7 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
           <div className="home-container" inert={busy || panel !== null}>
             <BoardHome
               files={files}
+              thumbnails={thumbnails}
               directory={context?.directory}
               busy={busy}
               ready={!!context}
@@ -550,13 +552,9 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
                       await create();
                     } else if (target) {
                       await flush();
-                      const board = await repository.read(target.name);
+                      const revision = await repository.revision(target.name);
                       const newName = filename(name);
-                      await repository.rename(
-                        board.name,
-                        newName,
-                        board.revision,
-                      );
+                      await repository.rename(target.name, newName, revision);
                       await refresh();
                       setPanel(null);
                       setTarget(null);
@@ -592,8 +590,8 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
                       if (!target) {
                         return;
                       }
-                      const board = await repository.read(target.name);
-                      await repository.trash(board.name, board.revision);
+                      const revision = await repository.revision(target.name);
+                      await repository.trash(target.name, revision);
                       setPanel(null);
                       setTarget(null);
                       await refresh();

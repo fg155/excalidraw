@@ -1,11 +1,13 @@
 import { BoardThumbnail } from "./BoardThumbnail";
 
 import type { BoardFile } from "./repository";
+import type { ThumbnailCache } from "./thumbnailCache";
 
 export const boardLabel = (name: string) => name.replace(/\.excalidraw$/, "");
 
 export function BoardHome({
   files,
+  thumbnails,
   directory,
   busy,
   ready,
@@ -19,6 +21,7 @@ export function BoardHome({
   onDelete,
 }: {
   files: BoardFile[];
+  thumbnails: ThumbnailCache;
   directory?: string | null;
   busy: boolean;
   ready: boolean;
@@ -73,7 +76,7 @@ export function BoardHome({
               aria-label={boardLabel(file.name)}
               onClick={() => onOpen(file)}
             >
-              <BoardThumbnail file={file} />
+              <BoardThumbnail file={file} cache={thumbnails} />
               <span className="board-name" title={boardLabel(file.name)}>
                 {boardLabel(file.name)}
               </span>

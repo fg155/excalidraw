@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { exportToCanvas, loadFromBlob } from "@excalidraw/excalidraw";
+import { exportToCanvas } from "@excalidraw/excalidraw";
+import { parseSceneJSON } from "@excalidraw/excalidraw/data/blob";
 import { getNonDeletedElements } from "@excalidraw/element";
 import { renderPaperGrid } from "@excalidraw/excalidraw/paperGrid";
 
 import { repository } from "./repository";
 
 import type { BoardFile } from "./repository";
+import type { ThumbnailCache } from "./thumbnailCache";
 
 // Serialize thumbnail work so a large gallery cannot decode many image-heavy
 // boards at once. Only visible cards are queued and unmounted cards are skipped.
@@ -16,11 +18,7 @@ export async function renderThumbnail(
   content: string,
   ownerDocument: Document,
 ) {
-  const data = await loadFromBlob(
-    new Blob([content], { type: "application/json" }),
-    null,
-    null,
-  );
+  const data = parseSceneJSON(content);
   const elements = getNonDeletedElements(data.elements || []);
   if (!elements.length) {
     const canvas = ownerDocument.createElement("canvas");
@@ -53,7 +51,13 @@ export async function renderThumbnail(
   return canvas.toDataURL("image/png");
 }
 
-export function BoardThumbnail({ file }: { file: BoardFile }) {
+export function BoardThumbnail({
+  file,
+  cache,
+}: {
+  file: BoardFile;
+  cache: ThumbnailCache;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -67,9 +71,8 @@ export function BoardThumbnail({ file }: { file: BoardFile }) {
     }
     const observer = new ownerWindow.IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
+        if (entries.length) {
+          setVisible(entries[entries.length - 1].isIntersecting);
         }
       },
       { rootMargin: "240px" },
@@ -79,6 +82,7 @@ export function BoardThumbnail({ file }: { file: BoardFile }) {
   }, []);
   useEffect(() => {
     if (!visible) {
+      setPreview(null);
       return;
     }
     let cancelled = false;
@@ -89,8 +93,24 @@ export function BoardThumbnail({ file }: { file: BoardFile }) {
       if (cancelled) {
         return null;
       }
-      const board = await repository.read(file.name);
-      return cancelled ? null : renderThumbnail(board.content, ownerDocument);
+      // Verify the bytes even when an external writer preserved the mtime.
+      // The native command returns the new content on a miss in the same read.
+      const cached = cache.get(file.name);
+      const board = cached
+        ? await repository.readIfChanged(file.name, cached.revision)
+        : await repository.read(file.name);
+      if (cancelled) {
+        return null;
+      }
+      if (!board) {
+        return cached?.image ?? null;
+      }
+      cache.remove(file.name);
+      const image = await renderThumbnail(board.content, ownerDocument);
+      if (!cancelled) {
+        cache.put(file.name, board.revision, image);
+      }
+      return image;
     });
     thumbnailQueue = job.catch(() => null);
     void job
@@ -107,11 +127,20 @@ export function BoardThumbnail({ file }: { file: BoardFile }) {
     return () => {
       cancelled = true;
     };
-  }, [visible, file.name, file.modified]);
+  }, [visible, file, cache]);
   return (
     <div ref={host} className="board-thumbnail">
       {preview ? (
-        <img src={preview} alt="" draggable={false} />
+        <img
+          src={preview}
+          alt=""
+          draggable={false}
+          onError={() => {
+            cache.remove(file.name);
+            setPreview(null);
+            setFailed(true);
+          }}
+        />
       ) : (
         <span className="thumbnail-placeholder" aria-hidden="true">
           {failed ? "预览不可用" : ""}

@@ -204,6 +204,14 @@ beforeEach(() => {
           return [...boards.keys()].map((name) => ({ name, modified: 0 }));
         case "read_board":
           return { name: args.name, ...boards.get(args.name) };
+        case "board_revision":
+          return boards.get(args.name)!.revision;
+        case "read_board_if_changed": {
+          const board = boards.get(args.name)!;
+          return board.revision === args.revision
+            ? null
+            : { name: args.name, ...board };
+        }
         case "list_trash":
           return [...trash].map(([id, entry]) => ({ id, ...entry }));
         case "restore_trash": {
@@ -506,6 +514,32 @@ describe("desktop shell with real editor and mocked native IPC", () => {
     );
   });
 
+  it("reuses a verified preview and detects a replacement with identical mtime", async () => {
+    mount();
+    const card = await screen.findByRole("button", { name: "existing" });
+    await waitFor(() => expect(card.querySelector("img")).not.toBeNull());
+    const calls = () =>
+      native.invoke.mock.calls.filter(
+        ([cmd]) => cmd === "read_board_if_changed",
+      );
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    expect(calls()[0][1]).toEqual({
+      name: "existing.excalidraw",
+      revision: "r0",
+    });
+    await waitFor(() => expect(card.querySelector("img")).not.toBeNull());
+    expect(
+      native.invoke.mock.calls.filter(([cmd]) => cmd === "read_board"),
+    ).toHaveLength(1);
+
+    boards.set("existing.excalidraw", { content: "corrupt", revision: "new" });
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await screen.findByText("预览不可用");
+    expect(calls()).toHaveLength(2);
+    expect(card.querySelector("img")).toBeNull();
+  });
+
   it("creates a board from the gallery and returns to the updated gallery", async () => {
     mount();
     await screen.findByRole("button", { name: "existing" });
@@ -555,6 +589,12 @@ describe("desktop shell with real editor and mocked native IPC", () => {
     expect(boards.has("renamed.excalidraw")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "移到回收站" }));
     await waitFor(() => expect(boards.has("renamed.excalidraw")).toBe(false));
+    expect(
+      native.invoke.mock.calls.filter(([cmd]) => cmd === "board_revision"),
+    ).toEqual([
+      ["board_revision", { name: "existing.excalidraw" }],
+      ["board_revision", { name: "renamed.excalidraw" }],
+    ]);
     await screen.findByText("暂无画板");
     expect(trash.size).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "回收站" }));

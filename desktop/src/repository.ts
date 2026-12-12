@@ -8,6 +8,8 @@ export type SavedBoard = { name: string; revision: string; conflict: boolean };
 export interface BoardRepository {
   list(): Promise<BoardFile[]>;
   read(name: string): Promise<LoadedBoard>;
+  revision(name: string): Promise<string>;
+  readIfChanged(name: string, revision: string): Promise<LoadedBoard | null>;
   save(
     name: string,
     content: string,
@@ -20,6 +22,9 @@ export interface BoardRepository {
 export const repository: BoardRepository = {
   list: () => invoke("list_boards"),
   read: (name) => invoke("read_board", { name }),
+  revision: (name) => invoke("board_revision", { name }),
+  readIfChanged: (name, revision) =>
+    invoke("read_board_if_changed", { name, revision }),
   save: (name, content, revision) =>
     invoke("save_board", { name, content, revision }),
   rename: (name, newName, revision) =>

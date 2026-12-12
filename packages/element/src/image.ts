@@ -50,7 +50,7 @@ export const updateImageCache = async ({
       const fileData = files[fileId as string];
       if (fileData && !updatedFiles.has(fileId)) {
         updatedFiles.set(fileId, true);
-        return promises.concat(
+        promises.push(
           (async () => {
             try {
               if (fileData.mimeType === MIME_TYPES.binary) {
@@ -76,7 +76,7 @@ export const updateImageCache = async ({
         );
       }
       return promises;
-    }, [] as Promise<any>[]),
+    }, [] as Promise<void>[]),
   );
 
   return {

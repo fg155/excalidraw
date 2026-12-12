@@ -1,5 +1,5 @@
 import { exportToCanvas } from "@excalidraw/utils/export";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   DEFAULT_EXPORT_PADDING,
@@ -105,10 +105,16 @@ const ImageExportModal = ({
     resetCopyStatus,
   ]);
 
-  const { exportedElements, exportingFrame } = prepareElementsForExport(
-    elementsSnapshot,
-    appStateSnapshot,
-    exportSelectionOnly,
+  // The dialog owns a fixed snapshot. Only changing the export scope requires
+  // selecting and cloning its elements again.
+  const { exportedElements, exportingFrame } = useMemo(
+    () =>
+      prepareElementsForExport(
+        elementsSnapshot,
+        appStateSnapshot,
+        exportSelectionOnly,
+      ),
+    [elementsSnapshot, appStateSnapshot, exportSelectionOnly],
   );
 
   useEffect(() => {
@@ -131,11 +137,9 @@ const ImageExportModal = ({
       elements: exportedElements,
       appState: {
         ...appStateSnapshot,
-        name: projectName,
         exportBackground: exportWithBackground,
         exportWithDarkMode,
         exportScale,
-        exportEmbedScene: embedScene,
       },
       files,
       exportPadding: DEFAULT_EXPORT_PADDING,
@@ -182,11 +186,9 @@ const ImageExportModal = ({
     files,
     exportedElements,
     exportingFrame,
-    projectName,
     exportWithBackground,
     exportWithDarkMode,
     exportScale,
-    embedScene,
   ]);
 
   return (

@@ -2,11 +2,14 @@ import { queryByText, queryByTestId } from "@testing-library/react";
 import { useMemo } from "react";
 
 import { THEME } from "@excalidraw/common";
+import * as exportUtils from "@excalidraw/utils/export";
 
+import * as blobModule from "../data/blob";
 import { t } from "../i18n";
 import { Excalidraw, Footer, MainMenu } from "../index";
 import { actionExportWithDarkMode } from "../actions/actionExport";
 
+import { API } from "./helpers/api";
 import {
   act,
   fireEvent,
@@ -496,5 +499,49 @@ describe("<Excalidraw/>", () => {
     expect(container.querySelector(".excalidraw")).toHaveClass(
       "custom-excalidraw",
     );
+  });
+});
+
+describe("image export preview", () => {
+  it("reuses the export selection and redraws only for visual changes", async () => {
+    const { container } = await render(<Excalidraw />);
+    const selected = API.createElement({ type: "rectangle" });
+    API.setElements([selected, API.createElement({ type: "ellipse" })]);
+    API.setSelectedElements([selected]);
+    const width = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockReturnValue(480);
+    const preview = vi
+      .spyOn(exportUtils, "exportToCanvas")
+      .mockImplementation(async () => document.createElement("canvas"));
+    const encode = vi
+      .spyOn(blobModule, "canvasToBlob")
+      .mockResolvedValue(new Blob());
+    try {
+      toggleMenu(container);
+      fireEvent.click(queryByTestId(container, "image-export-button")!);
+      const snapshot = preview.mock.calls[0][0].elements;
+      expect(snapshot.map(({ id }) => id)).toEqual([selected.id]);
+      const embedded = h.state.exportEmbedScene;
+      fireEvent.change(
+        document.querySelector(".ImageExportModal__preview__filename input")!,
+        { target: { value: "renamed" } },
+      );
+      fireEvent.click(document.getElementById("exportEmbedSwitch")!);
+      expect(h.state.name).toBe("renamed");
+      expect(h.state.exportEmbedScene).toBe(!embedded);
+      expect(preview).toHaveBeenCalledTimes(1);
+      fireEvent.click(document.getElementById("exportBackgroundSwitch")!);
+      expect(preview).toHaveBeenCalledTimes(2);
+      expect(preview.mock.calls[1][0].elements).toBe(snapshot);
+      fireEvent.click(document.getElementById("exportOnlySelected")!);
+      expect(preview).toHaveBeenCalledTimes(3);
+      expect(preview.mock.calls[2][0].elements).toHaveLength(2);
+      await waitFor(() => expect(encode).toHaveBeenCalled());
+    } finally {
+      width.mockRestore();
+      preview.mockRestore();
+      encode.mockRestore();
+    }
   });
 });

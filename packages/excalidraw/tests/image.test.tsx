@@ -1,4 +1,5 @@
 import { MIME_TYPES, randomId, reseed } from "@excalidraw/common";
+import { updateImageCache } from "@excalidraw/element/image";
 
 import type { FileId } from "@excalidraw/element/types";
 
@@ -17,7 +18,7 @@ import {
 } from "./fixtures/constants";
 import { INITIALIZED_IMAGE_PROPS } from "./helpers/constants";
 
-import type { ExcalidrawProps } from "../types";
+import type { BinaryFileData, DataURL, ExcalidrawProps } from "../types";
 
 const { h } = window;
 
@@ -33,6 +34,45 @@ export const setupImageTest = async (
 
   mockMultipleHTMLImageElements(sizes.map((size) => [size.width, size.height]));
 };
+
+describe("updateImageCache", () => {
+  it("queues each available image once and isolates invalid files", async () => {
+    const first = "first" as FileId;
+    const second = "second" as FileId;
+    const invalid = "invalid" as FileId;
+    const file = (id: FileId): BinaryFileData => ({
+      id,
+      dataURL: "data:image/png;base64," as DataURL,
+      mimeType: MIME_TYPES.png,
+      created: 0,
+    });
+    const imageCache = new Map();
+    mockMultipleHTMLImageElements([
+      [100, 200],
+      [300, 400],
+    ]);
+    try {
+      const pending = updateImageCache({
+        imageCache,
+        fileIds: [first, first, "missing" as FileId, invalid, second],
+        files: {
+          first: file(first),
+          invalid: { ...file(invalid), mimeType: MIME_TYPES.binary },
+          second: file(second),
+        },
+      });
+      expect(imageCache.get(first).image).toBeInstanceOf(Promise);
+      expect(imageCache.get(second).image).toBeInstanceOf(Promise);
+      const { updatedFiles, erroredFiles } = await pending;
+      expect([...updatedFiles.keys()]).toEqual([first, invalid, second]);
+      expect([...erroredFiles.keys()]).toEqual([invalid]);
+      expect(imageCache.get(first).image.naturalWidth).toBe(100);
+      expect(imageCache.get(second).image.naturalWidth).toBe(300);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("resizeImageFile", () => {
   beforeEach(() => {

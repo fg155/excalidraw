@@ -40,6 +40,14 @@ fn list_boards(state: State<AppStorage>) -> Result<Vec<BoardFile>> { state.0.loc
 #[tauri::command]
 fn read_board(name: String, state: State<AppStorage>) -> Result<LoadedBoard> { state.0.lock().map_err(|e|e.to_string())?.read(&name) }
 #[tauri::command]
+fn board_revision(name: String, state: State<AppStorage>) -> Result<String> {
+    state.0.lock().map_err(|e| e.to_string())?.board_revision(&name)
+}
+#[tauri::command]
+fn read_board_if_changed(name: String, revision: String, state: State<AppStorage>) -> Result<Option<LoadedBoard>> {
+    state.0.lock().map_err(|e| e.to_string())?.read_if_changed(&name, &revision)
+}
+#[tauri::command]
 async fn save_board(name: String, content: String, revision: Option<String>, app: tauri::AppHandle) -> Result<SavedBoard> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppStorage>();
@@ -171,7 +179,12 @@ pub fn run() {
             #[cfg(not(target_os = "windows"))]
             let _ = (window, event);
         })
-        .invoke_handler(tauri::generate_handler![get_tablet_state,get_context,choose_directory,list_boards,read_board,save_board,rename_board,trash_board,list_trash,restore_trash,save_settings,import_settings,export_settings,import_board,list_recovery,read_recovery])
+        .invoke_handler(tauri::generate_handler![
+            get_tablet_state, get_context, choose_directory, list_boards,
+            read_board, board_revision, read_board_if_changed, save_board,
+            rename_board, trash_board, list_trash, restore_trash, save_settings,
+            import_settings, export_settings, import_board, list_recovery, read_recovery
+        ])
         .run(tauri::generate_context!())
         .expect("Failed to run Excalidraw Personal");
 }

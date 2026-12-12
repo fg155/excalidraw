@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{de::{MapAccess, SeqAccess, Visitor}, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -39,10 +39,90 @@ pub fn valid_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+// Retain just the shape needed by the document header. Every key and value,
+// including unknown fields, goes through serde_json's normal string, number
+// and nesting checks. No element, point or image tree is built.
+#[derive(PartialEq)]
+enum JsonShape {
+    TypeKey, ElementsKey, Excalidraw, Array, Board, Other,
+    ReservedKey, NeedsValue,
+}
+
+impl<'de> Deserialize<'de> for JsonShape {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        deserializer.deserialize_any(ShapeVisitor)
+    }
+}
+
+struct ShapeVisitor;
+
+impl<'de> Visitor<'de> for ShapeVisitor {
+    type Value = JsonShape;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(self) -> std::result::Result<JsonShape, E> { Ok(JsonShape::Other) }
+    fn visit_bool<E>(self, _: bool) -> std::result::Result<JsonShape, E> { Ok(JsonShape::Other) }
+    fn visit_i64<E>(self, _: i64) -> std::result::Result<JsonShape, E> { Ok(JsonShape::Other) }
+    fn visit_u64<E>(self, _: u64) -> std::result::Result<JsonShape, E> { Ok(JsonShape::Other) }
+    fn visit_f64<E>(self, _: f64) -> std::result::Result<JsonShape, E> { Ok(JsonShape::Other) }
+
+    fn visit_str<E>(self, text: &str) -> std::result::Result<JsonShape, E> {
+        Ok(match text {
+            "type" => JsonShape::TypeKey,
+            "elements" => JsonShape::ElementsKey,
+            "excalidraw" => JsonShape::Excalidraw,
+            key if key.starts_with("$serde_json::private::") => JsonShape::ReservedKey,
+            _ => JsonShape::Other,
+        })
+    }
+
+    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> std::result::Result<JsonShape, S::Error> {
+        let mut shape = JsonShape::Array;
+        while let Some(value) = seq.next_element::<JsonShape>()? {
+            if value == JsonShape::NeedsValue { shape = JsonShape::NeedsValue; }
+        }
+        Ok(shape)
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<JsonShape, M::Error> {
+        let (mut is_excalidraw, mut has_elements, mut needs_value) = (false, false, false);
+        while let Some((key, value)) = map.next_entry::<JsonShape, JsonShape>()? {
+            // Like Value's map insertion, a later duplicate replaces the earlier value.
+            needs_value |= value == JsonShape::NeedsValue;
+            match key {
+                JsonShape::TypeKey => is_excalidraw = value == JsonShape::Excalidraw,
+                JsonShape::ElementsKey => has_elements = value == JsonShape::Array,
+                JsonShape::ReservedKey => needs_value = true,
+                _ => {}
+            }
+        }
+        Ok(if needs_value {
+            JsonShape::NeedsValue
+        } else if is_excalidraw && has_elements {
+            JsonShape::Board
+        } else {
+            JsonShape::Other
+        })
+    }
+}
+
 pub fn validate_board(content: &str) -> Result<()> {
     if content.len() > MAX_BYTES { return Err("画布超过 100 MB，请拆分后保存".into()); }
-    let v: Value = serde_json::from_str(content).map_err(io)?;
-    if v.get("type").and_then(Value::as_str) != Some("excalidraw") || !v.get("elements").is_some_and(Value::is_array) {
+    let valid = match serde_json::from_str::<JsonShape>(content).map_err(io)? {
+        JsonShape::Board => true,
+        // Features such as raw_value can give serde_json's internal keys
+        // special meaning. Defer to Value for those unusual documents.
+        JsonShape::NeedsValue => {
+            let v: Value = serde_json::from_str(content).map_err(io)?;
+            v.get("type").and_then(Value::as_str) == Some("excalidraw")
+                && v.get("elements").is_some_and(Value::is_array)
+        }
+        _ => false,
+    };
+    if !valid {
         return Err("不是有效的 Excalidraw 画布".into());
     }
     Ok(())
@@ -163,7 +243,10 @@ impl Storage {
 
     fn read_text(path: &Path) -> Result<String> {
         if fs::metadata(path).map_err(io)?.len() > MAX_BYTES as u64 { return Err("文件超过 100 MB".into()); }
-        fs::read_to_string(path).map_err(io)
+        let content = fs::read_to_string(path).map_err(io)?;
+        // A synced file may grow between the metadata check and the read.
+        if content.len() > MAX_BYTES { return Err("文件超过 100 MB".into()); }
+        Ok(content)
     }
 
     pub fn list(&self) -> Result<Vec<BoardFile>> {
@@ -185,6 +268,22 @@ impl Storage {
         let content = Self::read_text(&self.path(name)?)?;
         validate_board(&content)?;
         Ok(LoadedBoard {name: name.into(), revision:hash(&content), content})
+    }
+
+    pub fn board_revision(&self, name: &str) -> Result<String> {
+        // Only the digest crosses IPC. Rename and trash independently re-read
+        // and validate the file before checking this revision.
+        Ok(self.read(name)?.revision)
+    }
+
+    pub fn read_if_changed(&self, name: &str, cached: &str) -> Result<Option<LoadedBoard>> {
+        let content = Self::read_text(&self.path(name)?)?;
+        let revision = hash(&content);
+        // A hit returns no document. On a miss, validate the exact bytes hashed
+        // above, even if another program has since replaced the file.
+        if revision == cached { return Ok(None); }
+        validate_board(&content)?;
+        Ok(Some(LoadedBoard { name: name.into(), content, revision }))
     }
 
     fn recovery_root(&self) -> Result<PathBuf> {
@@ -303,7 +402,8 @@ impl Storage {
         // Persist a complete recoverable copy before removing the board.
         atomic_write(&folder.join(&id), &serde_json::to_string(&record).map_err(io)?)?;
         fs::remove_file(self.path(name)?).map_err(io)?;
-        self.clean_trash_at(timestamp)
+        self.clean_trash_at(timestamp)?;
+        Ok(())
     }
 
     fn trash_root(&self) -> Result<PathBuf> {
@@ -345,18 +445,21 @@ impl Storage {
         Ok(entries)
     }
 
-    fn clean_trash_at(&self, timestamp: u64) -> Result<()> {
-        for (index, entry) in self.trash_entries()?.into_iter().enumerate() {
-            if index >= TRASH_LIMIT || timestamp.saturating_sub(entry.deleted_at) >= TRASH_TTL_MS {
-                fs::remove_file(self.trash_path(&entry.id)?).map_err(io)?;
-            }
+    fn clean_trash_at(&self, timestamp: u64) -> Result<Vec<TrashEntry>> {
+        // Newest first, so expired and over-limit records form a single suffix.
+        // Reuse the validated metadata instead of decoding every board twice.
+        let mut entries = self.trash_entries()?;
+        let keep = entries
+            .partition_point(|entry| timestamp.saturating_sub(entry.deleted_at) < TRASH_TTL_MS)
+            .min(TRASH_LIMIT);
+        for entry in entries.drain(keep..) {
+            fs::remove_file(self.trash_path(&entry.id)?).map_err(io)?;
         }
-        Ok(())
+        Ok(entries)
     }
 
     pub fn list_trash(&self) -> Result<Vec<TrashEntry>> {
-        self.clean_trash_at(now())?;
-        self.trash_entries()
+        self.clean_trash_at(now())
     }
 
     pub fn restore_trash(&self, id: &str) -> Result<LoadedBoard> {
@@ -387,6 +490,61 @@ mod tests {
         storage.select(temp.path().join("boards")).unwrap();
         (temp, storage)
     }
+
+    fn compare_validation(input: &str) {
+        let expected = serde_json::from_str::<Value>(input).is_ok_and(|v| {
+            v.get("type").and_then(Value::as_str) == Some("excalidraw")
+                && v.get("elements").is_some_and(Value::is_array)
+        });
+        assert_eq!(validate_board(input).is_ok(), expected, "{input:?}");
+    }
+
+    #[test] fn board_validation_matches_value_for_headers_and_duplicate_keys() {
+        for input in [
+            A, B, "", "null", "false", "0", r#""excalidraw""#, "[]", "{}",
+            r#"[{"type":"excalidraw","elements":[]}]"#,
+            r#"{"other":{"type":"excalidraw","elements":[]}}"#,
+            r#"{"type":"excalidraw","elements":{}}"#,
+            r#"{"type":null,"elements":null,"type":"excalidraw","elements":[]}"#,
+            r#"{"type":"excalidraw","elements":[],"type":false}"#,
+            r#"{"type":"excalidraw","elements":[],"elements":{"elements":[]}}"#,
+            r#"{"\u0074ype":"excali\u0064raw","element\u0073":[true,42,null,{}]}"#,
+            r#"{"type":"excalidraw","elements":[],"\u0074ype":"other"}"#,
+            r#"{"type":"excalidraw","elements":[],}"#,
+            r#"{"type":"excalidraw","elements":[]} {}"#,
+            r#"{"type":"excalidraw","elements":[]} trailing"#,
+            r#"{"$serde_json::private::RawValue":"{\"type\":\"excalidraw\",\"elements\":[]}"}"#,
+            r#"{"type":"excalidraw","elements":{"$serde_json::private::RawValue":"[]"}}"#,
+        ] {
+            compare_validation(input);
+        }
+        compare_validation(&format!("\t {A}\r\n"));
+        compare_validation(&format!("{A}\0"));
+        for (idx, _) in A.char_indices() {
+            compare_validation(&A[..idx]);
+        }
+    }
+
+    #[test] fn board_validation_checks_every_nested_value_like_value() {
+        for value in [
+            "null", "true", "false", "-0", "-9223372036854775809", "18446744073709551616",
+            "1e308", "1e309", "-1e9999", "1e-9999", "0e9999", "1.", "00", "+1", "NaN",
+            r#""文字🎨""#, r#""\uD83D\uDE00""#, r#""\uD800""#, r#""\uDC00""#,
+            r#""\uD800\u0001""#, r#""\u00ZZ""#, r#""\x01""#, "\"\n\"",
+            r#"{"\uDFFF":0}"#, r#"{"$serde_json::private::RawValue":"bad"}"#,
+            "[null,]", r#"{"a":}"#, r#"{"nested":[{"x":1.25}]}"#,
+        ] {
+            compare_validation(&format!(r#"{{"type":"excalidraw","elements":[{value}]}}"#));
+            compare_validation(&format!(r#"{{"type":"excalidraw","elements":[],"extra":{{"x":{value}}}}}"#));
+        }
+        for depth in 122..=130 {
+            for (open, close) in [("[", "]"), (r#"{"a":"#, "}")] {
+                let value = format!("{}0{}", open.repeat(depth), close.repeat(depth));
+                compare_validation(&format!(r#"{{"type":"excalidraw","elements":[],"extra":{value}}}"#));
+            }
+        }
+    }
+
     #[test] fn save_conflict_and_roundtrip() {
         let (_temp,s) = setup();
         let first = s.save("测试.excalidraw", A, None).unwrap();
@@ -405,6 +563,46 @@ mod tests {
         assert!(s.save("a.excalidraw", "{}", None).is_err());
         assert!(s.list().unwrap().is_empty());
     }
+
+    #[test] fn conditional_read_checks_content_even_when_size_and_mtime_match() {
+        let (_temp, s) = setup();
+        let name = "drawing.excalidraw";
+        let path = s.path(name).unwrap();
+        fs::write(&path, B).unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let revision = s.board_revision(name).unwrap();
+        assert_eq!(revision, hash(B));
+        assert!(s.read_if_changed(name, &revision).unwrap().is_none());
+
+        let changed = B.replace("red", "tan");
+        assert_eq!(changed.len(), B.len());
+        fs::write(&path, &changed).unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(modified).unwrap();
+        let board = s.read_if_changed(name, &revision).unwrap().unwrap();
+        assert_eq!(board.name, name);
+        assert_eq!(board.content, changed);
+        assert_eq!(board.revision, hash(&changed));
+        assert!(s.read_if_changed(name, &board.revision).unwrap().is_none());
+
+        // Both operations must detect a change after their preflight query.
+        assert!(s.rename(name, "moved.excalidraw", &revision).is_err());
+        assert!(s.trash(name, &revision).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), changed);
+        assert!(s.list_trash().unwrap().is_empty());
+    }
+
+    #[test] fn revision_queries_enforce_path_size_and_validation_checks() {
+        let (temp, s) = setup();
+        fs::write(temp.path().join("outside.excalidraw"), A).unwrap();
+        fs::write(s.path("bad.excalidraw").unwrap(), "{}").unwrap();
+        fs::File::create(s.path("large.excalidraw").unwrap()).unwrap()
+            .set_len(MAX_BYTES as u64 + 1).unwrap();
+        for name in ["../outside.excalidraw", "missing.excalidraw", "bad.excalidraw", "large.excalidraw"] {
+            assert!(s.board_revision(name).is_err());
+            assert!(s.read_if_changed(name, &hash(A)).is_err());
+        }
+    }
+
     #[test] fn rename_delete_and_recovery() {
         let (_temp,s) = setup();
         let a = s.save("a.excalidraw", A, None).unwrap();
@@ -517,15 +715,28 @@ mod tests {
         let (_temp,s) = setup();
         let timestamp = now();
         let id = seed_trash(&s,"expired.excalidraw", timestamp);
-        s.clean_trash_at(timestamp + TRASH_TTL_MS - 1).unwrap();
+        let kept = s.clean_trash_at(timestamp + TRASH_TTL_MS - 1).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, id);
         assert!(s.trash_path(&id).is_ok());
-        s.clean_trash_at(timestamp + TRASH_TTL_MS).unwrap();
+        assert!(s.clean_trash_at(timestamp + TRASH_TTL_MS).unwrap().is_empty());
         assert!(s.trash_path(&id).is_err());
         seed_trash(&s,"old.excalidraw", timestamp - TRASH_TTL_MS - 1);
         seed_trash(&s,"recent.excalidraw", timestamp);
         let reopened = Storage::new(s.data.clone()).unwrap();
         assert_eq!(reopened.list_trash().unwrap().len(),1);
         assert_eq!(reopened.list_trash().unwrap()[0].name,"recent.excalidraw");
+    }
+
+    #[test] fn trash_cleanup_validates_all_records_before_removing_any() {
+        let (_temp, s) = setup();
+        let timestamp = now();
+        let old = seed_trash(&s, "old.excalidraw", timestamp - TRASH_TTL_MS);
+        let broken = seed_trash(&s, "broken.excalidraw", timestamp);
+        fs::write(s.trash_path(&broken).unwrap(), "{").unwrap();
+        assert!(s.list_trash().is_err());
+        assert!(s.trash_path(&old).is_ok());
+        assert!(s.trash_path(&broken).is_ok());
     }
 
     #[test] fn trash_restore_never_overwrites_and_removes_only_after_success() {

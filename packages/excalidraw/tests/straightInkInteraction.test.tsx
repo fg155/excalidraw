@@ -2,6 +2,7 @@ import { Excalidraw } from "../index";
 
 import { act, fireEvent, render } from "./test-utils";
 import { Keyboard, Pointer, UI } from "./helpers/ui";
+
 import type { PointerDownState } from "../types";
 
 const { h } = window;
@@ -43,32 +44,47 @@ describe("straight ink pointer gestures", () => {
     expect(h.elements[0].type).toBe("freedraw");
   });
 
-  it("keeps a private pointer-down snapshot for observers who read it later", () => {
-    mouse.downAt(20, 30);
-    mouse.upAt(80, 40);
-    const first = h.elements[0];
-    const originalX = first.x;
-    let state!: PointerDownState;
-    const unsubscribe = h.app.onPointerDownEmitter.on((_, downState) => {
-      state = downState;
-    });
-    mouse.downAt(30, 60);
-    unsubscribe();
-    act(() => h.app.scene.mutateElement(first, { x: originalX + 100 }));
-    mouse.upAt(110, 80);
+  it.each(["freedraw", "eraser"] as const)(
+    "keeps a private %s pointer-down snapshot for observers who read it later",
+    (tool) => {
+      mouse.downAt(20, 30);
+      mouse.upAt(80, 40);
+      const first = h.elements[0];
+      const originalX = first.x;
+      const committed = h.store.snapshot.elements.get(first.id);
+      if (tool === "eraser") {
+        UI.clickTool(tool);
+      }
+      let state!: PointerDownState;
+      const unsubscribe = h.app.onPointerDownEmitter.on((_, downState) => {
+        state = downState;
+      });
+      mouse.downAt(30, 60);
+      unsubscribe();
+      act(() => h.app.scene.mutateElement(first, { x: originalX + 100 }));
+      mouse.upAt(110, 80);
 
-    const snapshot = state.originalElements;
-    expect(state.originalElements).toBe(snapshot);
-    expect([...snapshot.keys()]).toEqual([first.id]);
-    const saved = snapshot.get(first.id)!;
-    expect(saved.x).toBe(originalX);
-    expect(saved).not.toBe(h.store.snapshot.elements.get(first.id));
-    if (saved.type !== "freedraw" || first.type !== "freedraw") {
-      throw new Error("Expected freehand strokes");
-    }
-    expect(saved.points).not.toBe(first.points);
-    expect(saved.points).toEqual(first.points);
-  });
+      const snapshot = state.originalElements;
+      expect(state.originalElements).toBe(snapshot);
+      expect([...snapshot.keys()]).toEqual([first.id]);
+      const saved = snapshot.get(first.id)!;
+      expect(saved.x).toBe(originalX);
+      expect(saved).not.toBe(committed);
+      if (
+        saved.type !== "freedraw" ||
+        first.type !== "freedraw" ||
+        committed?.type !== "freedraw"
+      ) {
+        throw new Error("Expected freehand strokes");
+      }
+      expect(saved.points).not.toBe(first.points);
+      expect(saved.points).not.toBe(committed.points);
+      expect(saved.points[0]).not.toBe(committed.points[0]);
+      expect(saved.points).toEqual(first.points);
+      snapshot.clear();
+      expect(h.store.snapshot.elements.has(first.id)).toBe(true);
+    },
+  );
 
   it("finishes ordinary handwriting without rebuilding the scene list", () => {
     mouse.downAt(20, 30);

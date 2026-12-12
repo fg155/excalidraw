@@ -221,10 +221,23 @@ export class StraightInk {
     // Use a real line throughout the preview, not a two-point freedraw outline.
     // Freedraw streamline smoothing pulls a sparse preview short of the pen tip.
     if (element.type === "line") {
-      this.app.scene.mutateElement(element, {
-        points: [pointFrom<LocalPoint>(0, 0), point],
-        strokeWidth: this.gesture?.width ?? element.strokeWidth,
-      });
+      // A standalone stroke on top is painted by NewElementCanvas. Keep its
+      // version and onChange updates without invalidating the static scene.
+      // Stats also follows the scene nonce to measure the live bounds.
+      const overlayOnly =
+        !element.frameId &&
+        !element.boundElements?.length &&
+        !element.groupIds.length &&
+        !this.app.state.stats.open &&
+        this.app.scene.getNonDeletedElements().at(-1) === element;
+      this.app.scene.mutateElement(
+        element,
+        {
+          points: [pointFrom<LocalPoint>(0, 0), point],
+          strokeWidth: this.gesture?.width ?? element.strokeWidth,
+        },
+        { informMutation: !overlayOnly, isDragging: false },
+      );
       this.app.setState({ newElement: element });
     } else {
       const line = this.toLine(element, point);

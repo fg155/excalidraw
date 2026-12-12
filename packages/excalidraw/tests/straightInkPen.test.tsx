@@ -13,6 +13,7 @@ import type {
 } from "@excalidraw/element/types";
 
 import { Excalidraw } from "../index";
+import * as StaticScene from "../renderer/staticScene";
 import { getStraightInkWidth } from "../straightInk";
 
 import { API } from "./helpers/api";
@@ -104,6 +105,74 @@ describe("straight ink pen input and rendered previews", () => {
       expect(h.state.activeTool.type).toBe("freedraw");
     },
   );
+
+  it.each(["shift", "hold"])(
+    "repaints only the %s overlay while notifying observers of the moving line",
+    async (mode) => {
+      API.setAppState({ width: 800, height: 600 });
+      down(20, 30, mode === "shift");
+      move(100, 30);
+      if (mode === "hold") {
+        await hold();
+      }
+      const preview = asLine();
+      const version = preview.version;
+      const overlay = document.querySelector<HTMLCanvasElement>(
+        "canvas.excalidraw__canvas:not(.static):not(.interactive)",
+      )!;
+      const rendering = vi.spyOn(StaticScene, "renderStaticScene");
+      const blit = vi.spyOn(overlay.getContext("2d")!, "drawImage");
+      const observer = vi.fn();
+      const unsubscribe = h.app.api.onChange(observer);
+      try {
+        move(150, 60, 0.8);
+        move(175, 55, 0.25);
+        expect(rendering).not.toHaveBeenCalled();
+        expect(blit).toHaveBeenCalled();
+        expect(preview.version).toBeGreaterThan(version);
+        expect(observer.mock.lastCall?.[0][0]).toBe(preview);
+        expect(preview.points[1]).toEqual([155, 25]);
+        up(175, 55);
+        expect(rendering).toHaveBeenCalled();
+        expect(asLine().points).toEqual(preview.points);
+      } finally {
+        unsubscribe();
+        blit.mockRestore();
+        rendering.mockRestore();
+      }
+    },
+  );
+
+  it("repaints the static layer when moving a line inside a frame", () => {
+    API.setAppState({ width: 800, height: 600 });
+    const frame = API.createElement({
+      type: "frame",
+      x: 10,
+      y: 10,
+      width: 300,
+      height: 200,
+    });
+    API.setElements([frame]);
+    down(50, 50, true);
+    move(180, 70);
+    expect(h.state.newElement?.frameId).toBe(frame.id);
+    const rendering = vi.spyOn(StaticScene, "renderStaticScene");
+    try {
+      move(210, 110);
+      expect(rendering).toHaveBeenCalled();
+      up(210, 110);
+      expect(h.elements[0]).toMatchObject({
+        type: "line",
+        frameId: frame.id,
+        points: [
+          [0, 0],
+          [160, 60],
+        ],
+      });
+    } finally {
+      rendering.mockRestore();
+    }
+  });
 
   it("renders one smooth path visually even after bending the midpoint", () => {
     down(20, 30, true);

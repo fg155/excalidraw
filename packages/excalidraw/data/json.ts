@@ -54,6 +54,7 @@ export const serializeAsJSON = (
   appState: Partial<AppState>,
   files: BinaryFiles,
   type: "local" | "database",
+  indentation: 0 | 2 = 2,
 ): string => {
   const data: ExportedDataState = {
     type: EXPORT_DATA_TYPES.excalidraw,
@@ -71,7 +72,7 @@ export const serializeAsJSON = (
           undefined,
   };
 
-  return JSON.stringify(data, null, 2);
+  return JSON.stringify(data, null, indentation);
 };
 
 export const saveAsJSON = async ({

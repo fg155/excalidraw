@@ -16,6 +16,7 @@ export const serializeBoard = (
     appState,
     files,
     "local",
+    0,
   );
 
 /** Detect changes without walking points or encoding image data on every frame. */

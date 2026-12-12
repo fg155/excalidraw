@@ -1,13 +1,39 @@
 import { describe, expect, it } from "vitest";
 import { pointFrom } from "@excalidraw/math";
+import { serializeAsJSON, loadFromBlob } from "@excalidraw/excalidraw";
+import { parseSceneJSON } from "@excalidraw/excalidraw/data/blob";
 
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { FractionalIndex } from "@excalidraw/element/types";
 
 import { API } from "../../packages/excalidraw/tests/helpers/api";
 
 import { BoardChanges, serializeBoard } from "./boardSnapshot";
 
 describe("desktop document snapshots", () => {
+  it("compacts only desktop writes and preserves the JSON import contract", async () => {
+    const elements = [
+      {
+        ...API.createElement({ type: "rectangle" }),
+        index: "a0" as FractionalIndex,
+      },
+    ];
+    const state = { viewBackgroundColor: "#fffefe" };
+    const compact = serializeBoard(elements, state, {});
+    const original = serializeAsJSON(elements, state, {}, "local");
+    expect(compact.length).toBeLessThan(original.length);
+    expect(JSON.stringify(JSON.parse(compact), null, 2)).toBe(original);
+    const blob = new Blob([original], { type: "application/json" });
+    const loaded = await loadFromBlob(blob, null, null);
+    const parsed = parseSceneJSON(`\uFEFF${compact}`);
+    expect(parsed.elements).toEqual(loaded.elements);
+    expect(parsed.appState?.viewBackgroundColor).toBe("#fffefe");
+    expect(() => parseSceneJSON("bad")).toThrow("invalid file");
+    expect(() =>
+      parseSceneJSON('{"type":"excalidrawlib","version":2}'),
+    ).toThrow("invalid file");
+  });
+
   it("omits tombstones without changing the in-memory elements or live ink", () => {
     const live = API.createElement({
       type: "freedraw",

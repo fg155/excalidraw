@@ -144,6 +144,36 @@ export const loadSceneOrLibraryFromBlob = async (
   fileHandle?: FileSystemFileHandle | null,
 ) => {
   const contents = await parseFileContents(blob);
+  return parseSceneOrLibrary(
+    contents,
+    localAppState,
+    localElements,
+    fileHandle,
+    blob,
+  );
+};
+
+// Native desktop storage already delivers a decoded string. Share all import
+// validation and repairs without encoding a Blob and reading it back.
+export const parseSceneJSON = (contents: string) => {
+  const result = parseSceneOrLibrary(
+    contents.charCodeAt(0) === 0xfeff ? contents.slice(1) : contents,
+    null,
+    null,
+  );
+  if (result.type !== MIME_TYPES.excalidraw) {
+    throw new Error("Error: invalid file");
+  }
+  return result.data;
+};
+
+const parseSceneOrLibrary = (
+  contents: string,
+  localAppState: AppState | null,
+  localElements: readonly ExcalidrawElement[] | null,
+  fileHandle?: FileSystemFileHandle | null,
+  blob?: Blob,
+) => {
   let data;
   try {
     try {
@@ -169,7 +199,7 @@ export const loadSceneOrLibraryFromBlob = async (
           appState: restoreAppState(
             {
               theme: localAppState?.theme,
-              fileHandle: fileHandle || blob.handle || null,
+              fileHandle: fileHandle || blob?.handle || null,
               ...cleanAppStateForExport(data.appState || {}),
               ...(localAppState
                 ? getScrollToContentState(elements, localAppState)

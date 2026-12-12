@@ -103,8 +103,12 @@ type Formula = {
   shape: Shape;
   svgLength: number;
 };
-const formulas = new Map<string, Formula | null>();
-let cacheBytes = 0;
+// Budget the source and generated SVG together. Limit tiny entries separately
+// (including failed conversions) so small formulas can share the same budget.
+const MAX_FORMULA_CHARS = 1_000_000;
+const MAX_FORMULAS = 256;
+const formulas = new Map<string, { value: Formula | null; size: number }>();
+let cachedChars = 0;
 const shapeOf = (node: LiteElement): Shape => {
   const kind = adaptor.kind(node);
   if (
@@ -143,15 +147,19 @@ const shapeOf = (node: LiteElement): Shape => {
 };
 
 function formula(source: string, display: boolean): Formula | null {
+  if (source.length > 8192) {
+    return null;
+  }
   const key = `${display}:${source}`;
-  if (formulas.has(key)) {
-    return formulas.get(key)!;
+  const cached = formulas.get(key);
+  if (cached) {
+    // Keep recently used formulas at the end of the insertion-ordered map.
+    formulas.delete(key);
+    formulas.set(key, cached);
+    return cached.value;
   }
   let result: Formula | null = null;
   try {
-    if (source.length > 8192) {
-      throw new Error("Formula is too long");
-    }
     const container = engine.convert(source, { display });
     const svg = adaptor
       .childNodes(container)
@@ -176,14 +184,18 @@ function formula(source: string, display: boolean): Formula | null {
   } catch {
     // Malformed/unsupported input remains visible and editable as source.
   }
-  const size = source.length + (result?.svgLength ?? 0);
-  if (cacheBytes + size > 1_000_000 || formulas.size >= 128) {
-    formulas.clear();
-    cacheBytes = 0;
-  }
-  if (size <= 1_000_000) {
-    formulas.set(key, result);
-    cacheBytes += size;
+  const size = key.length + (result?.svgLength ?? 0);
+  if (size <= MAX_FORMULA_CHARS) {
+    while (
+      cachedChars + size > MAX_FORMULA_CHARS ||
+      formulas.size >= MAX_FORMULAS
+    ) {
+      const [oldestKey, oldest] = formulas.entries().next().value!;
+      formulas.delete(oldestKey);
+      cachedChars -= oldest.size;
+    }
+    formulas.set(key, { value: result, size });
+    cachedChars += size;
   }
   return result;
 }

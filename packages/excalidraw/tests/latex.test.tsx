@@ -47,6 +47,30 @@ Prerequisites: units, vectors, algebra
 A small cart travels along a straight track with initial speed $8.5\,\mathrm{m/s}$. Its acceleration is $2.5\,\mathrm{m/s^2}$. Find the distance covered after 3 seconds and the speed at that instant. Take motion along the track as positive and explain which quantities depend on the chosen direction.`;
 
 describe("offline math layout", () => {
+  it("reuses all 129 short formulas across repeated passes", () => {
+    const inline = (i: number) => layoutMath(`$${i}$`, style).runs[0].formula;
+    const first = Array.from({ length: 129 }, (_, i) => inline(i));
+    first.forEach((value, i) => {
+      expect(value).toBeDefined();
+      expect(inline(i)).toBe(value);
+    });
+    expect(layoutMath("$$42$$", style).runs[0].formula).not.toBe(first[42]);
+  });
+
+  it("evicts cold formulas under source-size pressure while retaining hot ones", () => {
+    const cold = layoutMath("$a$", style).runs[0].formula;
+    const hot = layoutMath("$b$", style).runs[0].formula;
+    expect(cold).toBeDefined();
+    expect(hot).toBeDefined();
+    // Cross the character budget before reaching the entry limit.
+    const padding = " ".repeat(8000);
+    for (let i = 0; i < 126; i++) {
+      layoutMath(`$${i}${padding}$`, style);
+      expect(layoutMath("$b$", style).runs[0].formula).toBe(hot);
+    }
+    expect(layoutMath("$a$", style).runs[0].formula).not.toBe(cold);
+  });
+
   it("recognizes four delimiters, escaped dollars, and unfinished source", () => {
     expect(
       splitMathText(String.raw`a $x$ b $$y$$ c \(z\) d \[w\]`)

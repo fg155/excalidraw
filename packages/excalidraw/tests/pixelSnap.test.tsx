@@ -1,4 +1,7 @@
 import React from "react";
+import { pointFrom } from "@excalidraw/math";
+
+import type { LocalPoint } from "@excalidraw/math";
 
 import { Excalidraw } from "../index";
 import { snapScrollToDevicePixels } from "../renderer/helpers";
@@ -59,6 +62,17 @@ describe("element pixel snap", () => {
   it.each([
     ["text", { type: "text" as const, text: "hello" }],
     ["rectangle", { type: "rectangle" as const, width: 120, height: 60 }],
+    [
+      "ink with negative local points",
+      {
+        type: "freedraw" as const,
+        points: [
+          pointFrom<LocalPoint>(0, 0),
+          pointFrom<LocalPoint>(-8, -5),
+          pointFrom<LocalPoint>(35, 19),
+        ],
+      },
+    ],
   ])(
     "blits an unrotated %s on whole device pixels at any zoom",
     async (_, props) => {

@@ -227,6 +227,8 @@ const cappedElementCanvasSize = (
   width: number;
   height: number;
   scale: number;
+  x1: number;
+  y1: number;
 } => {
   // these limits are ballpark, they depend on specific browsers and device.
   // We've chosen lower limits to be safe. We might want to change these limits
@@ -240,7 +242,9 @@ const cappedElementCanvasSize = (
 
   const padding = getCanvasPadding(element);
 
-  const [x1, y1, x2, y2] = getElementAbsoluteCoords(element, elementsMap);
+  const [x1, y1, x2, y2] = isFreeDrawElement(element)
+    ? getElementBounds(element, elementsMap, true)
+    : getElementAbsoluteCoords(element, elementsMap);
   const elementWidth =
     isLinearElement(element) || isFreeDrawElement(element)
       ? distance(x1, x2)
@@ -271,7 +275,7 @@ const cappedElementCanvasSize = (
   width = Math.floor(width * scale);
   height = Math.floor(height * scale);
 
-  return { width, height, scale };
+  return { width, height, scale, x1, y1 };
 };
 
 const generateElementCanvas = (
@@ -285,7 +289,7 @@ const generateElementCanvas = (
   const context = canvas.getContext("2d")!;
   const padding = getCanvasPadding(element);
 
-  const { width, height, scale } = cappedElementCanvasSize(
+  const { width, height, scale, x1, y1 } = cappedElementCanvasSize(
     element,
     elementsMap,
     zoom,
@@ -302,8 +306,6 @@ const generateElementCanvas = (
   let canvasOffsetY = 0;
 
   if (isLinearElement(element) || isFreeDrawElement(element)) {
-    const [x1, y1] = getElementAbsoluteCoords(element, elementsMap);
-
     canvasOffsetX =
       element.x > x1
         ? distance(element.x, x1) * window.devicePixelRatio * scale
@@ -785,7 +787,10 @@ const drawElementFromCanvas = (
   // the blit's size math needs the same one, so it is not the owner window's
   const devicePixelRatio = window.devicePixelRatio;
   const padding = getCanvasPadding(element);
-  const [x1, y1, x2, y2] = getElementAbsoluteCoords(element, allElementsMap);
+  // Reuse the versioned, unrotated ink bounds even on a bitmap cache hit.
+  const [x1, y1, x2, y2] = isFreeDrawElement(element)
+    ? getElementBounds(element, allElementsMap, true)
+    : getElementAbsoluteCoords(element, allElementsMap);
   const cx =
     ((x1 + x2) / 2 + positionOffset.x + appState.scrollX) * devicePixelRatio;
   const cy =

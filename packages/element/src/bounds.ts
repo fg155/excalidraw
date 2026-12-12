@@ -155,6 +155,10 @@ export class ElementBounds {
       elementsMap,
     );
     if (isFreeDrawElement(element)) {
+      // At zero rotation getElementAbsoluteCoords already scanned every point.
+      if (!element.angle) {
+        return [x1, y1, x2, y2];
+      }
       const [minX, minY, maxX, maxY] = getBoundsFromPoints(
         element.points.map(([x, y]) =>
           pointRotateRads(

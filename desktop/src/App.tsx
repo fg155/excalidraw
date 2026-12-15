@@ -10,7 +10,12 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { repository } from "./repository";
 import { DocumentSession } from "./session";
 import { BoardChanges, serializeBoard } from "./boardSnapshot";
-import { defaults, drawingPreferences, parseSettings } from "./settings";
+import {
+  defaults,
+  drawingPreferences,
+  parseSettings,
+  smoothingLevels,
+} from "./settings";
 import { BoardHome, boardLabel as label } from "./BoardHome";
 import { BackgroundPanel } from "./BackgroundPanel";
 import { TabletInputProbe } from "./TabletInputProbe";
@@ -451,6 +456,9 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
               theme={settings.theme}
               langCode="zh-CN"
               straightInk={gesture}
+              freehandStreamline={
+                smoothingLevels[settings.smoothing].streamline
+              }
               UIOptions={{
                 canvasActions: {
                   loadScene: false,
@@ -639,6 +647,28 @@ export function DesktopApp({ host }: { host: HTMLElement }) {
                     <option value="dark">深色</option>
                   </select>
                 </label>
+                <fieldset className="ink-smoothing" disabled={settingsInvalid}>
+                  <legend>笔迹自动平滑</legend>
+                  <div>
+                    {Object.entries(smoothingLevels).map(([level, option]) => (
+                      <label key={level}>
+                        <input
+                          type="radio"
+                          name="smoothing"
+                          value={level}
+                          checked={settings.smoothing === level}
+                          onChange={() =>
+                            changeSettings({
+                              ...settingsRef.current,
+                              smoothing: level as Settings["smoothing"],
+                            })
+                          }
+                        />
+                        <span>{option.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <label className="checkbox">
                   <input
                     type="checkbox"

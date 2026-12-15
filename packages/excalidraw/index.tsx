@@ -209,6 +209,7 @@ const ExcalidrawBase = (props: ExcalidrawProps) => {
       <InitializeApp langCode={langCode} theme={theme}>
         <App
           straightInk={props.straightInk}
+          freehandStreamline={props.freehandStreamline}
           nativePenTool={props.nativePenTool}
           onExport={onExport}
           className={className}

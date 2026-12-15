@@ -825,9 +825,11 @@ export type ElementRenderOffsets = ReadonlyMap<
 >;
 
 export interface ExcalidrawProps {
-  /** Opt-in freehand-to-line gestures. Omitted keeps upstream behavior. */
+  /** Override input smoothing for new strokes. Omit for pointer-specific defaults. */
+  freehandStreamline?: number;
   /** Transient native tool hint; coordinates and pressure still use DOM events. */
   nativePenTool?: "pen" | "eraser" | null;
+  /** Opt-in freehand-to-line gestures. Omitted keeps upstream behavior. */
   straightInk?: {
     version: 1;
     shift: boolean;

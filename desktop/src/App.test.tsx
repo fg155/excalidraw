@@ -261,6 +261,76 @@ async function openExisting() {
 }
 
 describe("desktop shell with real editor and mocked native IPC", () => {
+  it("uses the selected smoothing from the next stroke and restores each stroke on restart", async () => {
+    const view = mount();
+    await openExisting();
+    const chooseLevel = (before: string, after: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "设置" }));
+      const dialog = within(screen.getByRole("dialog", { name: "个人设置" }));
+      const levels = within(
+        dialog.getByRole("group", { name: "笔迹自动平滑" }),
+      );
+      expect(levels.getByRole("radio", { name: before })).toBeChecked();
+      fireEvent.click(levels.getByRole("radio", { name: after }));
+      fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+    };
+    const draw = (y: number, streamline: number) => {
+      act(() => {
+        window.h.app.setActiveTool({ type: "freedraw" });
+      });
+      const canvas = document.querySelector("canvas.interactive")!;
+      const pen = {
+        pointerType: "pen",
+        pointerId: 41,
+        button: 0,
+        buttons: 1,
+        clientX: 20,
+        clientY: y,
+        pressure: 0.3,
+      };
+      fireEvent.pointerDown(canvas, pen);
+      fireEvent.pointerMove(canvas, {
+        ...pen,
+        clientX: 60,
+        clientY: y + 20,
+        pressure: 0.75,
+      });
+      expect(window.h.state.newElement).toMatchObject({
+        strokeOptions: { streamline },
+        pressures: [0.3, 0.75],
+      });
+      fireEvent.pointerUp(canvas, {
+        ...pen,
+        clientX: 100,
+        buttons: 0,
+        pressure: 0,
+      });
+    };
+    draw(30, 0.2);
+    chooseLevel("默认", "极高");
+    draw(80, 0.85);
+    chooseLevel("极高", "关闭");
+    draw(130, 0);
+    const expected = [
+      { strokeOptions: { streamline: 0.2 } },
+      { strokeOptions: { streamline: 0.85, pinEndpoint: true } },
+      { strokeOptions: { streamline: 0, pinEndpoint: true } },
+    ];
+    expect(window.h.elements).toMatchObject(expected);
+    const close = native.onCloseRequested.mock.calls[0][0];
+    await act(async () => {
+      await close({ preventDefault: vi.fn() });
+    });
+    expect(JSON.parse(storedSettings!).smoothing).toBe("off");
+    view.unmount();
+    mount();
+    await openExisting();
+    expect(window.h.elements).toMatchObject(expected);
+    draw(180, 0);
+    chooseLevel("关闭", "默认");
+    draw(230, 0.2);
+  });
+
   it("flushes the last text mode on close and restores it alongside per-block modes", async () => {
     const view = mount();
     await openExisting();

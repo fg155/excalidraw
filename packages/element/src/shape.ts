@@ -1253,6 +1253,7 @@ const createLaserPointer = (element: ExcalidrawFreeDrawElement) =>
   new LaserPointer({
     size: element.strokeWidth * CONSTANT_WIDTH_FREEDRAW.SIZE_FACTOR,
     streamline: getFreedrawStreamline(element),
+    pinEndpoint: element.strokeOptions?.pinEndpoint,
     simplify: 0,
     sizeMapping: (details) => Math.max(0.1, details.pressure),
   });

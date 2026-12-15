@@ -362,7 +362,52 @@ body,
   flex-direction: row;
   align-items: center;
 }
-.desktop-dialog input:not([type="checkbox"]):not([type="range"]),
+.ink-smoothing {
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+  min-width: 0;
+}
+.ink-smoothing legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.ink-smoothing > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(48px, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--background);
+}
+.desktop-dialog .ink-smoothing label {
+  position: relative;
+  margin: 0;
+}
+.ink-smoothing input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ink-smoothing span {
+  padding: 6px 0;
+  text-align: center;
+  border-radius: 6px;
+}
+.ink-smoothing input:checked + span {
+  color: var(--background);
+  background: var(--accent);
+}
+.ink-smoothing input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ink-smoothing:disabled {
+  opacity: 0.45;
+}
+.desktop-dialog input:not([type="checkbox"], [type="range"], [type="radio"]),
 .desktop-dialog select {
   font: inherit;
   padding: 9px;

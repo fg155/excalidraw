@@ -19,6 +19,7 @@ export type LaserPointerOptions = {
   simplifyPhase: "tail" | "output" | "input";
 
   keepHead: boolean;
+  pinEndpoint?: boolean;
 
   sizeMapping: (details: SizeMappingDetails) => number;
 };
@@ -76,6 +77,14 @@ export class LaserPointer {
 
     if (this.options.streamline > 0) {
       point = m.plerp(this.lastPoint, point, 1 - this.options.streamline);
+      if (
+        this.options.pinEndpoint &&
+        point[0] === this.lastPoint[0] &&
+        point[1] === this.lastPoint[1]
+      ) {
+        // A reversal can land on the filtered point. Avoid a zero-length edge.
+        return;
+      }
     }
 
     this.tailPoints.push(point);
@@ -122,6 +131,12 @@ export class LaserPointer {
     }
 
     let points = [...this.stablePoints, ...this.tailPoints];
+
+    // Only pin the rendered copy. The next sample still needs the filtered tail.
+    if (this.options.pinEndpoint && points.length > 1) {
+      const tip = this.originalPoints[this.originalPoints.length - 1];
+      points[points.length - 1] = tip;
+    }
 
     if (this.options.simplify > 0 && this.options.simplifyPhase === "input") {
       points = douglasPeucker(points, this.options.simplify);

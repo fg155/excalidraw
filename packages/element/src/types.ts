@@ -426,6 +426,8 @@ export type StrokeVariability = "variable" | "constant";
 export type StrokeOptions = Readonly<{
   variability: StrokeVariability;
   streamline: number;
+  /** End constant-width strokes at the pen tip, preserving legacy geometry when absent. */
+  pinEndpoint?: boolean;
 }>;
 
 export type ExcalidrawFreeDrawElement = _ExcalidrawElementBase &

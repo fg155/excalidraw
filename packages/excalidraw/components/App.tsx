@@ -10125,6 +10125,9 @@ class App extends React.Component<AppProps, AppState> {
         ? "variable"
         : this.state.currentItemStrokeVariability;
 
+    const streamline = this.props.freehandStreamline;
+    const customSmoothing =
+      streamline !== undefined && streamline >= 0 && streamline < 1;
     const element = newFreeDrawElement({
       type: elementType,
       x: gridX,
@@ -10140,10 +10143,12 @@ class App extends React.Component<AppProps, AppState> {
       simulatePressure,
       strokeOptions: {
         variability: strokeVariability,
-        streamline:
-          event.pointerType !== "mouse"
-            ? DEFAULT_STROKE_STREAMLINE_PRECISE
-            : DEFAULT_STROKE_STREAMLINE,
+        streamline: customSmoothing
+          ? streamline
+          : event.pointerType !== "mouse"
+          ? DEFAULT_STROKE_STREAMLINE_PRECISE
+          : DEFAULT_STROKE_STREAMLINE,
+        ...(customSmoothing && { pinEndpoint: true }),
       },
       locked: false,
       frameId: topLayerFrame ? topLayerFrame.id : null,

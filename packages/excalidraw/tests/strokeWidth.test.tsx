@@ -100,6 +100,49 @@ describe("continuous stroke width", () => {
     },
   );
 
+  it.each(["constant", "variable"] as const)(
+    "smooths %s ink without pulling the endpoint away from the pen",
+    (variability) => {
+      const ink = API.createElement({
+        type: "freedraw",
+        strokeWidth: 2,
+        points: [pointFrom(0, 0), pointFrom(80, 60), pointFrom(160, 0)],
+        pressures: [0.5, 0.5, 0.5],
+        simulatePressure: false,
+        strokeOptions: { variability, streamline: 0.85, pinEndpoint: true },
+      });
+      const smooth = getFreedrawOutlinePoints(ink);
+      const raw = getFreedrawOutlinePoints({
+        ...ink,
+        strokeOptions: { ...ink.strokeOptions, streamline: 0 },
+      });
+      expect(Math.max(...smooth.map(([x]) => x))).toBeGreaterThanOrEqual(160);
+      expect(Math.max(...smooth.map(([, y]) => y))).toBeLessThan(
+        Math.max(...raw.map(([, y]) => y)),
+      );
+    },
+  );
+
+  it("keeps a finite outline when reversing onto a smoothed point", () => {
+    const ink = API.createElement({
+      type: "freedraw",
+      points: [
+        pointFrom(0, 0),
+        pointFrom(20, 0),
+        pointFrom(10, 0),
+        pointFrom(5, 10),
+      ],
+      strokeOptions: {
+        variability: "constant",
+        streamline: 0.5,
+        pinEndpoint: true,
+      },
+    });
+    const outline = getFreedrawOutlinePoints(ink);
+    expect(outline.length).toBeGreaterThan(0);
+    expect(outline.flat().every(Number.isFinite)).toBe(true);
+  });
+
   it("matches the constant brush diameter and ignores its pressure", () => {
     const ink = API.createElement({
       type: "freedraw",

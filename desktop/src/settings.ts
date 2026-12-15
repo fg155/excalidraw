@@ -2,12 +2,23 @@ import { FONT_FAMILY, normalizeCustomStrokeWidth } from "@excalidraw/common";
 
 import type { AppState } from "@excalidraw/excalidraw/types";
 
+// At 1 the constant-width brush would never advance past its first point.
+export const smoothingLevels = {
+  auto: { label: "默认", streamline: undefined },
+  off: { label: "关闭", streamline: 0 },
+  low: { label: "低", streamline: 0.2 },
+  medium: { label: "中", streamline: 0.5 },
+  high: { label: "高", streamline: 0.7 },
+  highest: { label: "极高", streamline: 0.85 },
+} as const;
+
 export type Settings = {
   version: 1;
   theme: "light" | "dark";
   shift: boolean;
   hold: boolean;
   holdMs: number;
+  smoothing: keyof typeof smoothingLevels;
   drawing: Partial<AppState>;
 };
 
@@ -17,6 +28,7 @@ export const defaults: Settings = {
   shift: true,
   hold: true,
   holdMs: 500,
+  smoothing: "auto",
   drawing: {},
 };
 
@@ -59,6 +71,14 @@ export function parseSettings(value: unknown): Settings {
     v.holdMs > 2000
   ) {
     throw new Error("设置值无效：停顿时间须为 200–2000 毫秒");
+  }
+  const smoothing =
+    v.smoothing === undefined ? defaults.smoothing : v.smoothing;
+  if (
+    typeof smoothing !== "string" ||
+    !Object.prototype.hasOwnProperty.call(smoothingLevels, smoothing)
+  ) {
+    throw new Error("笔迹自动平滑等级无效");
   }
   const d = v.drawing;
   if (d != null && (typeof d !== "object" || Array.isArray(d))) {
@@ -156,6 +176,7 @@ export function parseSettings(value: unknown): Settings {
     shift: v.shift,
     hold: v.hold,
     holdMs: v.holdMs,
+    smoothing: smoothing as Settings["smoothing"],
     drawing,
   };
 }

@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { defaults, parseSettings } from "./settings";
+import { defaults, parseSettings, smoothingLevels } from "./settings";
 
 describe("portable settings", () => {
+  it("preserves pointer defaults for old settings and roundtrips all smoothing levels", () => {
+    expect(parseSettings({ ...defaults, smoothing: undefined }).smoothing).toBe(
+      "auto",
+    );
+    for (const smoothing of Object.keys(smoothingLevels)) {
+      const saved = JSON.stringify(parseSettings({ ...defaults, smoothing }));
+      expect(parseSettings(JSON.parse(saved)).smoothing).toBe(smoothing);
+    }
+  });
+
   it("roundtrips preferences without device paths or arbitrary app state", () => {
     const parsed = parseSettings({
       ...defaults,
@@ -36,6 +46,9 @@ describe("portable settings", () => {
 
   it.each([
     { holdMs: 0 },
+    { smoothing: "constructor" },
+    { smoothing: "invalid" },
+    { smoothing: 1 },
     { drawing: { currentItemTextMode: "global" } },
     { holdMs: Infinity },
     { theme: "anything" },
